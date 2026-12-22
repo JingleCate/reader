@@ -7,7 +7,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
-import 'package:pdfrx/pdfrx.dart';
+
+import 'appearance.dart';
+import 'pages.dart';
+import 'epub_screen.dart';
+import 'pdf_screen.dart';
 
 import 'library.dart';
 import 'reader_sync.dart';
@@ -28,7 +32,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   List<Section> sections = [];
   int current = 0;
   String? body, error, pending;
-  double size = 19;
+
   bool controls = true, restoring = false;
   Timer? delay;
   int revision = 0;
@@ -37,8 +41,12 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    size = double.tryParse(widget.db.pref('size', '19')) ?? 19;
-    if (format != BookFormat.pdf) load();
+    if (txt) {
+      prefs.bind(turn);
+      prefs.loadFont().then((_) {
+        if (mounted) load();
+      });
+    }
   }
 
   static const bridge = MethodChannel('qiye/files');
@@ -59,7 +67,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final next = MediaQuery.sizeOf(context);
-    if (screen != null && next != screen && body != null && txt)
+    if (!prefs.paged && screen != null && next != screen && body != null && txt)
       restore(0, visibleByte);
     screen = next;
   }
@@ -294,6 +302,14 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       : 0.0;
 
   void restore(double ratio, [int? byte]) {
+    if (prefs.paged) {
+      layout = null;
+      startByte = byte;
+      startRatio = ratio;
+      visibleByte = byte;
+      restoring = false;
+      return;
+    }
     restoring = true;
     final id = revision;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -316,21 +332,21 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   }
 
   Future<void> showSection(int i, [double ratio = 0, int? byte]) async {
-    if (i < 0 || i >= sections.length) return;
+    if (i < 0 || i >= sections.length || changing) return;
     flush();
-    final id = ++revision;
-    setState(() {
-      body = null;
-      error = null;
-      current = i;
-    });
+    changing = true;
+    final id = revision + 1;
     try {
       final text =
           cache[i] ??
           await (txt
               ? readText(normalized, sections[i])
               : readEpub(path, sections[i]));
-      if (!mounted || revision != id) return;
+      if (!mounted) return;
+      changing = false;
+      revision = id;
+      current = i;
+      error = null;
       cache.clear();
       setState(() => body = text);
       restore(ratio, byte);
@@ -344,8 +360,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         }
       }
     } catch (_) {
-      if (mounted && revision == id)
-        setState(() => error = '本节无法读取，请切换章节或检查文件编码。');
+      changing = false;
+      if (mounted) setState(() => error = '本节无法读取，请切换章节或检查文件编码。');
     }
   }
 
@@ -397,15 +413,201 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     flush();
+    auto?.cancel();
+    if (txt) prefs.release();
     scroll.dispose();
     super.dispose();
   }
 
-  void resize(double by) {
-    final ratio = fraction;
-    setState(() => size = (size + by).clamp(14.0, 32.0).toDouble());
-    widget.db.prefer('size', size.toString());
-    restore(ratio, visibleByte);
+  late final Appearance prefs = Appearance(widget.db);
+  List<int> pages = [0];
+  int page = 0, direction = 1;
+  double drag = 0;
+  bool changing = false;
+  Object? layout;
+  int? startByte;
+  double startRatio = 0;
+  Timer? auto;
+
+  void locate() {
+    final at = sections[current].start + bytesAt(body!, pages[page]);
+    visibleByte = at;
+    widget.book.progress = (100 * at / sections.last.end).floor();
+    schedule('utf8:$at');
+  }
+
+  Future<void> turn(int d) async {
+    if (!mounted ||
+        changing ||
+        body == null ||
+        ModalRoute.of(context)?.isCurrent != true)
+      return;
+    direction = d;
+    if (prefs.paged) {
+      final next = page + d;
+      if (next >= 0 && next < pages.length) {
+        setState(() => page = next);
+        locate();
+        return;
+      }
+    } else if (scroll.hasClients) {
+      final pos = scroll.position;
+      final target = (pos.pixels + d * (pos.viewportDimension - 36))
+          .clamp(0.0, pos.maxScrollExtent)
+          .toDouble();
+      if ((target - pos.pixels).abs() > 1) {
+        await scroll.animateTo(
+          target,
+          duration: const Duration(milliseconds: 190),
+          curve: Curves.easeOut,
+        );
+        return;
+      }
+    }
+    if (current + d < 0 || current + d >= sections.length) {
+      auto?.cancel();
+      return;
+    }
+    await showSection(current + d, d < 0 ? 1 : 0);
+  }
+
+  Future<void> customize() async {
+    final saved = visibleByte;
+    await prefs.settings(context, () {
+      if (!mounted) return;
+      setState(() {
+        layout = null;
+        startByte = saved;
+      });
+      if (body != null && !prefs.paged) restore(0, saved);
+    });
+  }
+
+  void autoTurn() {
+    if (auto?.isActive == true) {
+      setState(() => auto?.cancel());
+      return;
+    }
+    setState(
+      () => auto = Timer.periodic(const Duration(seconds: 22), (_) => turn(1)),
+    );
+  }
+
+  Widget textView(BuildContext ctx, BoxConstraints box) {
+    final data = body!;
+    final style = prefs.style;
+    Widget child;
+    if (prefs.paged) {
+      final width = box.maxWidth - 2 * prefs.margin;
+      final key = (
+        revision,
+        width,
+        box.maxHeight,
+        style,
+        MediaQuery.textScalerOf(ctx),
+      );
+      if (layout != key) {
+        layout = key;
+        pages = paginate(
+          data,
+          style,
+          width,
+          box.maxHeight - 32,
+          MediaQuery.textScalerOf(ctx),
+        );
+        final at = startByte ?? visibleByte;
+        final offset = at == null
+            ? (data.length * startRatio).round()
+            : offsetAt(data, at - sections[current].start);
+        page = pages
+            .lastIndexWhere((start) => start <= offset)
+            .clamp(0, pages.length - 1)
+            .toInt();
+        startByte = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && layout == key && body != null && prefs.paged) {
+            locate();
+            setState(() {});
+          }
+        });
+      }
+      child = ClipRect(
+        child: PaperPages(
+          Container(
+            key: ValueKey((revision, page)),
+            color: prefs.paper,
+            padding: EdgeInsets.symmetric(
+              horizontal: prefs.margin,
+              vertical: 16,
+            ),
+            alignment: Alignment.topLeft,
+            child: Text(
+              data.substring(
+                pages[page],
+                page + 1 < pages.length ? pages[page + 1] : null,
+              ),
+              style: style,
+              overflow: TextOverflow.clip,
+            ),
+          ),
+          prefs.mode,
+          direction,
+        ),
+      );
+    } else {
+      child = NotificationListener<ScrollNotification>(
+        onNotification: (e) {
+          if (e is ScrollUpdateNotification) record();
+          if (e is OverscrollNotification && e.dragDetails != null)
+            drag += e.overscroll;
+          if (e is ScrollStartNotification) drag = 0;
+          if (e is ScrollEndNotification && drag.abs() > 55) {
+            final d = drag.sign.toInt();
+            drag = 0;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) turn(d);
+            });
+          }
+          return false;
+        },
+        child: SingleChildScrollView(
+          controller: scroll,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: ClampingScrollPhysics(),
+          ),
+          padding: EdgeInsets.symmetric(horizontal: prefs.margin, vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(data, key: textKey, style: style),
+              if (current + 1 < sections.length)
+                TextButton(onPressed: () => turn(1), child: const Text('下一节')),
+            ],
+          ),
+        ),
+      );
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (d) {
+        final n = prefs.tap(d.localPosition.dx / box.maxWidth);
+        if (n == 0) {
+          setState(() => controls = !controls);
+        } else {
+          turn(n);
+        }
+      },
+      onHorizontalDragStart: (_) => drag = 0,
+      onHorizontalDragCancel: () => drag = 0,
+      onHorizontalDragUpdate: (e) => drag += e.delta.dx,
+      onHorizontalDragEnd: (e) {
+        final speed = e.primaryVelocity ?? 0;
+        if (speed.abs() > 430 || drag.abs() > box.maxWidth * .19)
+          turn((speed.abs() > 430 ? speed : drag) > 0 ? -1 : 1);
+        drag = 0;
+      },
+      child: SizedBox.expand(child: child),
+    );
   }
 
   Future<void> contents() async {
@@ -430,121 +632,122 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final pdf = format == BookFormat.pdf;
+    if (format == BookFormat.pdf) return PdfScreen(widget.db, widget.book);
+    if (!txt) return EpubScreen(widget.db, widget.book);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          controls ? widget.book.title : '',
-          style: const TextStyle(fontSize: 16),
-        ),
-        actions: [
-          if (txt && body != null && sections.isNotEmpty)
-            IconButton(
-              onPressed: search,
-              tooltip: '全文搜索',
-              icon: const Icon(Icons.search_rounded),
-            ),
-          if (txt && (body != null || error != null))
-            IconButton(
-              onPressed: options,
-              tooltip: '文本解析',
-              icon: const Icon(Icons.tune_rounded),
-            ),
-          if (!pdf && sections.isNotEmpty)
-            IconButton(
-              onPressed: contents,
-              tooltip: '目录',
-              icon: const Icon(Icons.toc_rounded),
-            ),
-        ],
-      ),
+      backgroundColor: prefs.paper,
       body: SafeArea(
-        child: pdf
-            ? PdfViewer.file(
-                path,
-                initialPageNumber: int.tryParse(widget.book.anchor) ?? 1,
-                params: PdfViewerParams(
-                  onPageChanged: (page) {
-                    if (page != null && mounted) schedule(page.toString());
-                  },
-                ),
-              )
-            : error != null
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(error!),
-                ),
-              )
-            : body == null
-            ? const Center(child: CircularProgressIndicator())
-            : NotificationListener<ScrollUpdateNotification>(
-                onNotification: (event) {
-                  record();
-                  return false;
-                },
-                child: GestureDetector(
-                  onTap: () => setState(() => controls = !controls),
-                  child: SingleChildScrollView(
-                    controller: scroll,
-                    padding: const EdgeInsets.fromLTRB(22, 10, 22, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          body!,
-                          key: textKey,
-                          style: TextStyle(
-                            fontSize: size,
-                            height: 1.85,
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                        if (current + 1 < sections.length)
-                          TextButton(
-                            onPressed: () => showSection(current + 1),
-                            child: const Text('下一节'),
-                          ),
-                      ],
+        child: Column(
+          children: [
+            if (controls || error != null)
+              Row(
+                children: [
+                  BackButton(color: prefs.ink),
+                  Expanded(
+                    child: Text(
+                      widget.book.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: prefs.ink),
                     ),
                   ),
-                ),
-              ),
-      ),
-      bottomNavigationBar: pdf || !controls || sections.isEmpty
-          ? null
-          : SafeArea(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  IconButton(
-                    tooltip: '上一节',
-                    onPressed: current > 0
-                        ? () => showSection(current - 1)
-                        : null,
-                    icon: const Icon(Icons.chevron_left_rounded),
-                  ),
-                  IconButton(
-                    tooltip: '缩小',
-                    onPressed: () => resize(-1),
-                    icon: const Icon(Icons.text_decrease_rounded),
-                  ),
-                  Text('${current + 1} / ${sections.length}'),
-                  IconButton(
-                    tooltip: '放大',
-                    onPressed: () => resize(1),
-                    icon: const Icon(Icons.text_increase_rounded),
-                  ),
-                  IconButton(
-                    tooltip: '下一节',
-                    onPressed: current + 1 < sections.length
-                        ? () => showSection(current + 1)
-                        : null,
-                    icon: const Icon(Icons.chevron_right_rounded),
-                  ),
+                  if (body != null)
+                    IconButton(
+                      color: prefs.ink,
+                      tooltip: '全文搜索',
+                      onPressed: search,
+                      icon: const Icon(Icons.search_rounded),
+                    ),
+                  if (body != null || error != null)
+                    IconButton(
+                      color: prefs.ink,
+                      tooltip: '编码与分章',
+                      onPressed: options,
+                      icon: const Icon(Icons.tune_rounded),
+                    ),
                 ],
               ),
+            if (body != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 4,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        sections[current].title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: prefs.ink.withAlpha(155),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    if (prefs.paged)
+                      Text(
+                        '${page + 1} / ${pages.length}',
+                        style: TextStyle(color: prefs.ink, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: error != null
+                  ? Center(
+                      child: Text(error!, style: TextStyle(color: prefs.ink)),
+                    )
+                  : body == null
+                  ? const Center(child: CircularProgressIndicator())
+                  : LayoutBuilder(builder: textView),
             ),
+            if (controls && body != null)
+              IconTheme(
+                data: IconThemeData(color: prefs.ink),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    IconButton(
+                      onPressed: contents,
+                      tooltip: '目录',
+                      icon: const Icon(Icons.toc_rounded),
+                    ),
+                    IconButton(
+                      onPressed: () => showSection(current - 1),
+                      tooltip: '上一节',
+                      icon: const Icon(Icons.chevron_left_rounded),
+                    ),
+                    Text(
+                      '${current + 1} / ${sections.length}',
+                      style: TextStyle(color: prefs.ink, fontSize: 12),
+                    ),
+                    IconButton(
+                      onPressed: () => showSection(current + 1),
+                      tooltip: '下一节',
+                      icon: const Icon(Icons.chevron_right_rounded),
+                    ),
+                    IconButton(
+                      onPressed: autoTurn,
+                      tooltip: '自动翻页 · 22 秒',
+                      icon: Icon(
+                        auto?.isActive == true
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: customize,
+                      tooltip: '阅读设置',
+                      icon: const Icon(Icons.text_fields_rounded),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

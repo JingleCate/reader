@@ -1,3 +1,5 @@
+import 'epub_doc.dart' show coverImage;
+
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -154,6 +156,7 @@ class _ShelfState extends State<Bookshelf> {
       if (b.format == BookFormat.epub) {
         try {
           final info = await epubInfo(db.file(b).path);
+          if (b.cover.isEmpty) b.cover = await coverImage(db.file(b).path);
           if (info.title.isNotEmpty) b.title = info.title;
           b.author = info.author;
           b.description = info.summary;

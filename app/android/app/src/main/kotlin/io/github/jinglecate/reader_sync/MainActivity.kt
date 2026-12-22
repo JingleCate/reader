@@ -85,8 +85,26 @@ private fun normalize(path:String, requested:String):String {
         }finally{tmp.delete()}
     }
 
+private var keys = false
+    private var controls: MethodChannel? = null
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if(keys && (event.keyCode==24 || event.keyCode==25)){
+            if(event.action==android.view.KeyEvent.ACTION_DOWN && event.repeatCount==0)
+                controls?.invokeMethod("page",if(event.keyCode==25)1 else -1)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        controls=MethodChannel(engine.dartExecutor.binaryMessenger,"qiye/controls")
+        controls?.setMethodCallHandler { call, result ->
+            keys=call.argument<Boolean>("volume") ?: false
+            val attrs=window.attributes
+            attrs.screenBrightness=(call.argument<Double>("light") ?: -1.0).toFloat()
+            window.attributes=attrs
+            result.success(null)
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger, "qiye/files").setMethodCallHandler { call, result ->
             when(call.method) {
                 "normalize" -> background(result) {

@@ -33,7 +33,7 @@ jobs:
         run: |
           dart test/progress.dart
           dart test/novel.dart
-          flutter test
+          flutter test --reporter expanded
       - name: Analyze Android app
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Build ARM64 preview
