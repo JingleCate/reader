@@ -32,6 +32,7 @@ jobs:
       - name: Check reading, import and migration
         run: |
           dart test/progress.dart
+          dart test/novel.dart
           flutter test
       - name: Analyze Android app
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib

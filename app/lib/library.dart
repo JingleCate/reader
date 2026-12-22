@@ -10,7 +10,37 @@ import 'package:sqlite3/sqlite3.dart';
 import 'reader_sync.dart';
 
 class Book {
-  final String id, title;
+  final String id;
+  String title;
+  String author = '',
+      group = '',
+      description = '',
+      cover = '',
+      encoding = '自动',
+      rule = '';
+  bool hidden = false;
+  int progress = 0;
+  Map<String, dynamic> details() => {
+    'author': author,
+    'group': group,
+    'description': description,
+    'cover': cover,
+    'encoding': encoding,
+    'rule': rule,
+    'hidden': hidden,
+    'percent': progress,
+  };
+  void apply(Map<String, dynamic> m) {
+    author = m['author'] ?? '';
+    group = m['group'] ?? '';
+    description = m['description'] ?? '';
+    cover = m['cover'] ?? '';
+    encoding = m['encoding'] ?? '自动';
+    rule = m['rule'] ?? '';
+    hidden = m['hidden'] ?? false;
+    progress = m['percent'] ?? 0;
+  }
+
   final BookFormat format;
   final ReadingHistory history;
   int updated;
@@ -56,7 +86,23 @@ class Library {
     _db = sqlite3.open('${dir.path}/library.sqlite');
     try {
       if (_db.userVersion == 0) await _initialize();
-      if (_db.userVersion != 1) throw StateError('书库版本不兼容');
+      if (_db.userVersion == 1) {
+        _db.execute('BEGIN IMMEDIATE');
+        try {
+          _db.execute(
+            "ALTER TABLE books ADD COLUMN details TEXT NOT NULL DEFAULT '{}'",
+          );
+          _db.execute(
+            'CREATE TABLE preferences(name TEXT PRIMARY KEY,value TEXT NOT NULL)',
+          );
+          _db.userVersion = 2;
+          _db.execute('COMMIT');
+        } catch (_) {
+          _db.execute('ROLLBACK');
+          rethrow;
+        }
+      }
+      if (_db.userVersion != 2) throw StateError('书库版本不兼容');
       device =
           _db.select('SELECT device FROM identity_record').single['device']
               as String;
@@ -69,7 +115,7 @@ class Library {
             'format': row['format'],
             'updated': row['updated'],
             'heads': jsonDecode(row['heads'] as String),
-          }),
+          })..apply(jsonDecode(row['details'] as String)),
         ),
       );
     } catch (_) {
@@ -112,7 +158,7 @@ class Library {
 
   void _insert(Book book) {
     _db.execute(
-      'INSERT INTO books VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(touched),0)+1 FROM books))',
+      'INSERT INTO books(id,title,format,updated,heads,touched) VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(touched),0)+1 FROM books))',
       [
         book.id,
         book.title,
@@ -123,11 +169,70 @@ class Library {
     );
   }
 
-  Future<Book> add(XFile picked) async {
-    final dot = picked.name.lastIndexOf('.');
+  String pref(String name, String fallback) =>
+      _db.select('SELECT value FROM preferences WHERE name=?', [
+            name,
+          ]).firstOrNull?['value']
+          as String? ??
+      fallback;
+  void prefer(String name, String value) => _db.execute(
+    'INSERT OR REPLACE INTO preferences VALUES(?,?)',
+    [name, value],
+  );
+  void edit(Book b) => _db.execute(
+    'UPDATE books SET title=?,details=? WHERE id=?',
+    [b.title, jsonEncode(b.details()), b.id],
+  );
+  void organize(Iterable<Book> selection, {String? group, bool hide = false}) {
+    final rows = selection.toList();
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      for (final b in rows) {
+        _db.execute('UPDATE books SET details=? WHERE id=?', [
+          jsonEncode({
+            ...b.details(),
+            'group': group ?? b.group,
+            'hidden': hide,
+          }),
+          b.id,
+        ]);
+      }
+      _db.execute('COMMIT');
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+    for (final b in rows) {
+      b.group = group ?? b.group;
+      b.hidden = hide;
+    }
+  }
+
+  Future<void> removeCopies(List<Book> rows) async {
+    organize(rows, hide: true);
+    for (final b in rows) {
+      if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(b.id))
+        throw const FormatException('无效书籍');
+      final path = file(b).path;
+      for (final f in [
+        file(b),
+        File('$path.cover'),
+        File('$path.utf8'),
+        File('$path.index'),
+      ]) {
+        if (await f.exists()) await f.delete();
+      }
+      b.cover = '';
+      edit(b);
+    }
+  }
+
+  Future<Book> add(XFile picked, {String? nameOverride}) async {
+    final filename = nameOverride ?? picked.name;
+    final dot = filename.lastIndexOf('.');
     if (dot < 0) throw const FormatException('请导入 TXT、EPUB 或 PDF');
     final format = BookFormat.values.byName(
-      picked.name.substring(dot + 1).toLowerCase(),
+      filename.substring(dot + 1).toLowerCase(),
     );
     final temp = File('${dir.path}/import.part');
     try {
@@ -140,11 +245,13 @@ class Library {
       if (await temp.length() == 0) throw const FormatException('文件为空');
       final id = (await sha256.bind(temp.openRead()).first).toString();
       final match = books.where((b) => b.id == id).firstOrNull;
-      final book = match ?? Book(id, picked.name.substring(0, dot), format, 0);
+      final book = match ?? Book(id, filename.substring(0, dot), format, 0);
       if (!await file(book).exists()) await temp.rename(file(book).path);
       if (match == null) {
         _insert(book);
         books.insert(0, book);
+      } else if (match.hidden) {
+        organize([match]);
       }
       return book;
     } finally {
@@ -162,8 +269,8 @@ class Library {
     );
     final now = DateTime.now().millisecondsSinceEpoch;
     _db.execute(
-      'UPDATE books SET updated=?, heads=?, touched=(SELECT MAX(touched)+1 FROM books) WHERE id=?',
-      [now, jsonEncode(copy.encode()['heads']), b.id],
+      'UPDATE books SET updated=?, heads=?, details=?, touched=(SELECT MAX(touched)+1 FROM books) WHERE id=?',
+      [now, jsonEncode(copy.encode()['heads']), jsonEncode(b.details()), b.id],
     );
     b.history.receive(progress);
     b.updated = now;

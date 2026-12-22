@@ -1,5 +1,173 @@
 package io.github.jinglecate.reader_sync
 
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract as Docs
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.zip.ZipFile
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private var picker: MethodChannel.Result? = null
+    private val sources = mutableMapOf<String, Uri>()
+
+    private fun background(result: MethodChannel.Result, block: () -> Any?) {
+        worker.execute {
+            try {
+                val data = block()
+                runOnUiThread { result.success(data) }
+            } catch (e: Exception) {
+                runOnUiThread { result.error("read", e.message, null) }
+            }
+        }
+    }
+private fun normalize(path:String, requested:String):String {
+        val input=File(path)
+        val output=File(path+".utf8")
+        val tmp=File(path+".utf8.part")
+        val head=input.inputStream().use { stream ->
+            val bytes=ByteArray(8192)
+            bytes.copyOf(stream.read(bytes).coerceAtLeast(0))
+        }
+        fun b(i:Int) = head.getOrNull(i)?.toInt()?.and(255) ?: -1
+        val pairs=head.size/2
+        val even=(0 until pairs).count { b(2*it)==0 }
+        val odd=(0 until pairs).count { b(2*it+1)==0 }
+        fun lines(little:Boolean)=(0 until pairs).count {
+            if(little)b(2*it)==10 && b(2*it+1)==0 else b(2*it)==0 && b(2*it+1)==10
+        }
+        val guesses=when {
+            requested!="自动" -> listOf(requested)
+            b(0)==255 && b(1)==254 -> listOf("UTF-16LE")
+            b(0)==254 && b(1)==255 -> listOf("UTF-16BE")
+            b(0)==239 && b(1)==187 && b(2)==191 -> listOf("UTF-8")
+            pairs>2 && (odd>pairs/3 || lines(true)>lines(false) && lines(true)>0) -> listOf("UTF-16LE","UTF-8","GB18030")
+            pairs>2 && (even>pairs/3 || lines(false)>lines(true) && lines(false)>0) -> listOf("UTF-16BE","UTF-8","GB18030")
+            else -> listOf("UTF-8","GB18030")
+        }
+        try {
+            for(name in guesses){
+                try{
+                    val decoder=java.nio.charset.Charset.forName(name).newDecoder()
+                    java.io.InputStreamReader(input.inputStream(),decoder).buffered().use { reader ->
+                        tmp.bufferedWriter(Charsets.UTF_8).use { writer ->
+                            val buf=CharArray(32768)
+                            var first=true
+                            var cr=false
+                            while(true){
+                                val n=reader.read(buf)
+                                if(n<0)break
+                                val out=StringBuilder(n)
+                                for(i in 0 until n){
+                                    val c=buf[i]
+                                    if(first){first=false;if(c=='\uFEFF')continue}
+                                    if(c=='\n' && cr){cr=false;continue}
+                                    cr=c=='\r'
+                                    out.append(if(cr)'\n' else c)
+                                }
+                                writer.append(out)
+                            }
+                        }
+                    }
+                    require(tmp.length()>0 && tmp.renameTo(output))
+                    return name
+                }catch(e:java.nio.charset.CharacterCodingException){continue}
+            }
+            error("编码不匹配")
+        }finally{tmp.delete()}
+    }
+
+    override fun configureFlutterEngine(engine: FlutterEngine) {
+        super.configureFlutterEngine(engine)
+        MethodChannel(engine.dartExecutor.binaryMessenger, "qiye/files").setMethodCallHandler { call, result ->
+            when(call.method) {
+                "normalize" -> background(result) {
+                    normalize(call.argument<String>("path")!!,call.argument<String>("encoding")!!)
+                }
+                "folder" -> {
+                    if (picker != null) result.error("busy",null,null)
+                    else {
+                        picker = result
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 721)
+                    }
+                }
+                "copy" -> background(result) {
+                    val uri = sources.remove(call.arguments as String) ?: error("文件已失效")
+                    val tmp = File.createTempFile("qiye-", ".part", cacheDir)
+                    try {
+                        contentResolver.openInputStream(uri)!!.use { input ->
+                            tmp.outputStream().use { input.copyTo(it) }
+                        }
+                        tmp.path
+                    } catch (e: Exception) { tmp.delete(); throw e }
+                }
+                "cover" -> background(result) {
+                    val path = call.arguments as String
+                    val file = File(path)
+                    val out = File(path+".cover")
+                    if(path.endsWith(".pdf")){
+                        ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                            PdfRenderer(fd).use { pdf ->
+                                pdf.openPage(0).use { page ->
+                                    val bitmap=Bitmap.createBitmap(360,(360.0*page.height/page.width).toInt().coerceIn(96,800),Bitmap.Config.ARGB_8888)
+                                    bitmap.eraseColor(-1)
+                                    page.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG,88,it) }
+                                    bitmap.recycle()
+                                }
+                            }
+                        }
+                    } else {
+                        ZipFile(file).use { zip ->
+                            val images=zip.entries().asSequence().filter { it.size in 1L..8388608L && it.name.lowercase().matches(Regex(".*[.](png|jpg|jpeg|webp)")) }.toList()
+                            val entry=images.firstOrNull { it.name.contains("cover",true) } ?: images.firstOrNull() ?: return@background null
+                            zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+                        }
+                    }
+                    out.path
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        if(requestCode!=721){super.onActivityResult(requestCode,resultCode,data);return}
+        val result=picker ?: return
+        picker=null
+        val root=data?.data
+        if(resultCode!=Activity.RESULT_OK || root==null){result.success(null);return}
+        background(result) {
+            sources.clear()
+            val rows=mutableListOf<Map<String,String>>()
+            val folders=mutableSetOf<String>()
+            fun scan(id:String){
+                if(!folders.add(id))return
+                val children=Docs.buildChildDocumentsUriUsingTree(root,id)
+                val fields=arrayOf(Docs.Document.COLUMN_DOCUMENT_ID,Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_MIME_TYPE)
+                contentResolver.query(children,fields,null,null,null)?.use { cursor ->
+                    while(cursor.moveToNext()){
+                        val child=cursor.getString(0)
+                        val name=cursor.getString(1) ?: continue
+                        if(cursor.getString(2)==Docs.Document.MIME_TYPE_DIR)scan(child)
+                        else if(name.substringAfterLast('.').lowercase() in listOf("txt","epub","pdf")){
+                            val key=rows.size.toString()
+                            sources[key]=Docs.buildDocumentUriUsingTree(root,child)
+                            rows.add(mapOf("key" to key,"name" to name))
+                        }
+                    }
+                }
+            }
+            scan(Docs.getTreeDocumentId(root))
+            rows
+        }
+    }
+    override fun onDestroy(){worker.shutdown();super.onDestroy()}
+}
