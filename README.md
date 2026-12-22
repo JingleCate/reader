@@ -16,7 +16,7 @@
 
 在 Actions → Android ARM64 中手动运行，或更新主分支的 Android 工作流。成功后下载 qiye-android-arm64，保留 7 天。未配置栖页签名时使用临时测试签名，不保证跨构建覆盖安装。卸载会清除应用内副本和进度，请保留原书。
 
-源码位于 app。固定 Android 工程在 app/android，使用 Flutter 3.50.4、JDK 17 和 Gradle 缓存，详见 .github/workflows/android.yml。进度合并单测可单独运行 dart app/test/progress.dart。
+源码位于 app。固定 Android 工程在 app/android，使用 Flutter 3.50.4、JDK 21 和 Gradle 缓存，详见 .github/workflows/android.yml。进度合并单测可单独运行 dart app/test/progress.dart。
 
 ## 本地书库升级
 
