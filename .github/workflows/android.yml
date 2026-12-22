@@ -30,12 +30,14 @@ jobs:
           sed -i 's/android:label="reader_sync"/android:label="书页"/' host/android/app/src/main/AndroidManifest.xml
           cd host
           flutter pub get
-      - name: Check reading and import
+      - name: Check reading progress and file imports
         working-directory: host
         run: |
           dart test/progress.dart
           flutter test test/import_test.dart
-          flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - name: Analyze Android app
+        working-directory: host
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
       - name: Build preview
         working-directory: host
         run: |

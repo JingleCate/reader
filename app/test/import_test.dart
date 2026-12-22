@@ -24,6 +24,7 @@ void main() {
       final db = Library(Directory(dir.path + '/shelf'));
       await db.load();
       final b = await db.add(XFile(src.path));
+      expect(await db.file(b).readAsBytes(), await src.readAsBytes());
       await db.add(XFile(src.path));
       expect(db.books.length, 1);
       final toc = await indexText(db.file(b).path);

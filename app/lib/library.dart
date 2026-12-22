@@ -84,7 +84,12 @@ class Library {
     );
     final temp = File('${dir.path}/import.part');
     try {
-      await picked.openRead().pipe(temp.openWrite());
+      final sink = temp.openWrite();
+      try {
+        await sink.addStream(picked.openRead());
+      } finally {
+        await sink.close();
+      }
       if (await temp.length() == 0) throw const FormatException('文件为空');
       final id = (await sha256.bind(temp.openRead()).first).toString();
       final match = books.where((b) => b.id == id).firstOrNull;
