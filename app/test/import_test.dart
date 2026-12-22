@@ -31,10 +31,12 @@ void main() {
       expect(toc.length, 2);
       expect(await readText(db.file(b).path, toc.last), '第二章 夜色\n星光。');
       await db.mark(b, 'byte:0|0.5');
+      db.close();
       final restored = Library(db.dir);
       await restored.load();
       expect(restored.books.single.anchor, b.anchor);
       expect(restored.device, db.device);
+      restored.close();
       expect(await src.exists(), isTrue);
     },
   );

@@ -17,3 +17,8 @@ __pycache__/
 *.apk
 *.aab
 *.properties
+!app/android/gradle.properties
+!app/android/gradle/wrapper/gradle-wrapper.properties
+.flutter-plugins-dependencies
+*.iml
+.idea/

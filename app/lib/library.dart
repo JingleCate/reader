@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 
+import 'package:sqlite3/sqlite3.dart';
+
 import 'reader_sync.dart';
 
 class Book {
@@ -45,35 +47,80 @@ class Library {
   late final String device;
   Library(this.dir);
   File file(Book b) => File('${dir.path}/${b.id}.${b.format.name}');
-  File get _catalog => File('${dir.path}/catalog.json');
+
+  late final Database _db;
+  void close() => _db.close();
+
   Future<void> load() async {
     await dir.create(recursive: true);
-    if (!await _catalog.exists()) {
-      final random = Random.secure();
-      device = base64Url.encode(List.generate(16, (_) => random.nextInt(256)));
-      await persist();
-      return;
-    }
-    final data = jsonDecode(await _catalog.readAsString());
-    device = data['device'];
-    for (final row in data['books']) {
-      books.add(Book.decode(row));
+    _db = sqlite3.open('${dir.path}/library.sqlite');
+    try {
+      if (_db.userVersion == 0) await _initialize();
+      if (_db.userVersion != 1) throw StateError('书库版本不兼容');
+      device =
+          _db.select('SELECT device FROM identity_record').single['device']
+              as String;
+      final rows = _db.select('SELECT * FROM books ORDER BY touched DESC');
+      books.addAll(
+        rows.map(
+          (row) => Book.decode({
+            'id': row['id'],
+            'title': row['title'],
+            'format': row['format'],
+            'updated': row['updated'],
+            'heads': jsonDecode(row['heads'] as String),
+          }),
+        ),
+      );
+    } catch (_) {
+      _db.close();
+      rethrow;
     }
   }
 
-  Future<void> _pending = Future.value();
-  Future<void> persist() {
-    final snapshot = jsonEncode({
-      'device': device,
-      'books': books.map((b) => b.encode()).toList(),
-    });
-    final next = _pending.then((_) async {
-      final temp = File('${_catalog.path}.new');
-      await temp.writeAsString(snapshot, flush: true);
-      await temp.rename(_catalog.path);
-    });
-    _pending = next.catchError((Object _) {});
-    return next;
+  Future<void> _initialize() async {
+    final old = File('${dir.path}/catalog.json');
+    final Map<String, dynamic>? legacy = await old.exists()
+        ? jsonDecode(await old.readAsString()) as Map<String, dynamic>
+        : null;
+    final random = Random.secure();
+    final id = legacy == null
+        ? base64Url.encode(List.generate(16, (_) => random.nextInt(256)))
+        : legacy['device'] as String;
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      _db.execute('CREATE TABLE identity_record(device TEXT NOT NULL)');
+      _db.execute('INSERT INTO identity_record VALUES (?)', [id]);
+      _db.execute(
+        'CREATE TABLE books(id TEXT PRIMARY KEY, title TEXT NOT NULL, format TEXT NOT NULL, updated INTEGER NOT NULL, heads TEXT NOT NULL, touched INTEGER UNIQUE NOT NULL)',
+      );
+      if (legacy != null) {
+        for (final row in (legacy['books'] as List).reversed) {
+          final book = Book.decode(row);
+          if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(book.id))
+            throw const FormatException('无效的书籍标识');
+          _insert(book);
+        }
+      }
+      _db.userVersion = 1;
+      _db.execute('COMMIT');
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _insert(Book book) {
+    _db.execute(
+      'INSERT INTO books VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(touched),0)+1 FROM books))',
+      [
+        book.id,
+        book.title,
+        book.format.name,
+        book.updated,
+        jsonEncode(book.encode()['heads']),
+      ],
+    );
   }
 
   Future<Book> add(XFile picked) async {
@@ -96,8 +143,8 @@ class Library {
       final book = match ?? Book(id, picked.name.substring(0, dot), format, 0);
       if (!await file(book).exists()) await temp.rename(file(book).path);
       if (match == null) {
+        _insert(book);
         books.insert(0, book);
-        await persist();
       }
       return book;
     } finally {
@@ -105,12 +152,22 @@ class Library {
     }
   }
 
-  Future<void> mark(Book b, String anchor, {bool resolve = false}) {
-    if (b.anchor == anchor && !resolve) return Future.value();
-    b.history.save(device, anchor, resolveConflict: resolve);
-    b.updated = DateTime.now().millisecondsSinceEpoch;
+  Future<void> mark(Book b, String anchor, {bool resolve = false}) async {
+    if (b.anchor == anchor && !resolve) return;
+    final copy = Book.decode(b.encode());
+    final progress = copy.history.save(
+      device,
+      anchor,
+      resolveConflict: resolve,
+    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _db.execute(
+      'UPDATE books SET updated=?, heads=?, touched=(SELECT MAX(touched)+1 FROM books) WHERE id=?',
+      [now, jsonEncode(copy.encode()['heads']), b.id],
+    );
+    b.history.receive(progress);
+    b.updated = now;
     books.remove(b);
     books.insert(0, b);
-    return persist();
   }
 }

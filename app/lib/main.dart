@@ -31,7 +31,7 @@ class ReaderApp extends StatelessWidget {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: '书页',
+      title: '栖页',
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
       home: const Shelf(),
@@ -60,10 +60,20 @@ class _ShelfState extends State<Shelf> {
       final root = await getApplicationSupportDirectory();
       final db = Library(Directory('${root.path}/library'));
       await db.load();
-      if (mounted) setState(() => library = db);
+      if (mounted) {
+        setState(() => library = db);
+      } else {
+        db.close();
+      }
     } catch (_) {
       if (mounted) setState(() => failed = true);
     }
+  }
+
+  @override
+  void dispose() {
+    library?.close();
+    super.dispose();
   }
 
   Future<void> pick() async {
@@ -143,7 +153,7 @@ class _ShelfState extends State<Shelf> {
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          '书架',
+          '栖页',
           style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
         ),
         actions: [
