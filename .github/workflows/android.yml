@@ -1,0 +1,49 @@
+name: Android ARM64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Prepare Android project
+        run: |
+          flutter create --platforms=android --org io.github.jinglecate --project-name reader_sync --no-pub host
+          cp -r app/lib app/pubspec.yaml host/
+          cp app/test/*.dart host/test/
+          sed -i 's/android:label="reader_sync"/android:label="书页"/' host/android/app/src/main/AndroidManifest.xml
+          cd host
+          flutter pub get
+      - name: Check reading and import
+        working-directory: host
+        run: |
+          dart test/progress.dart
+          flutter test test/import_test.dart
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib
+      - name: Build preview
+        working-directory: host
+        run: |
+          flutter build apk --release --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER"
+          cp build/app/outputs/flutter-apk/app-release.apk ../reader-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reader-android-arm64
+          path: reader-arm64.apk
+          if-no-files-found: error
+          retention-days: 7
