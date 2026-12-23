@@ -64,7 +64,14 @@ jobs:
           cache: true
       - name: Resolve packages
         run: flutter pub get
-      - name: Check reading, import and migration
+      - name: Verify preview version and Android dependencies
+        run: |
+          set -eu
+          version=$(awk '/^version:/ {split($2, v, "[+]");print v[1]}' pubspec.yaml)
+          grep -Fq "const currentVersion = '$version';" lib/update.dart
+          test ! -f pubspec_overrides.yaml
+          echo "栖页 $version · ARM64 · build $GITHUB_RUN_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check reading, import, backup and migration
         run: |
           dart test/progress.dart
           dart test/novel.dart
