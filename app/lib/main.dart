@@ -19,11 +19,59 @@ class ReaderApp extends StatelessWidget {
     ThemeData theme(Brightness mode) {
       final dark = mode == Brightness.dark;
       final paper = dark ? const Color(0xff191e1d) : const Color(0xffffffff);
+      final accent = dark ? const Color(0xff96dbbc) : const Color(0xff13654f);
       return ThemeData(
+        splashFactory: InkSparkle.splashFactory,
+        iconTheme: IconThemeData(
+          size: 21,
+          color: dark ? const Color(0xffd6e8e2) : const Color(0xff192724),
+        ),
+        snackBarTheme: const SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(16)),
+          ),
+        ),
+        bottomSheetTheme: BottomSheetThemeData(
+          backgroundColor: paper,
+          surfaceTintColor: Colors.transparent,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: accent.withValues(alpha: .065),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 12,
+          ),
+          border: OutlineInputBorder(
+            borderSide: BorderSide.none,
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        chipTheme: ChipThemeData(
+          side: BorderSide.none,
+          backgroundColor: accent.withValues(alpha: .05),
+          selectedColor: accent.withValues(alpha: .17),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(100, 48),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(15),
+            ),
+          ),
+        ),
+
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xff13654f),
           brightness: mode,
-        ).copyWith(surface: paper),
+        ).copyWith(surface: paper, primary: accent),
         scaffoldBackgroundColor: paper,
         appBarTheme: AppBarTheme(
           backgroundColor: paper,

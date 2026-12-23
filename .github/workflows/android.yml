@@ -1,13 +1,48 @@
 name: Android ARM64
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "签名检查、预览构建或发布"
+        type: choice
+        default: preview
+        options: [verify, preview, beta, stable]
   push:
     branches: [main]
     paths: ['.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:
+  identity:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check signing identity before building
+        env:
+          STORE: ${{ secrets.QIYE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.QIYE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.QIYE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.QIYE_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.QIYE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$STORE" && test -n "$STORE_PASS" && test -n "$KEY_ALIAS" && test -n "$KEY_PASS" && test -n "$EXPECTED_CERT" || { echo "::error::Signing configuration incomplete"; exit 1; }
+          umask 077
+          ks=$(mktemp)
+          trap 'rm -f "$ks" "$ks.der" "$ks.csr"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$ks"
+          keytool -exportcert -storetype PKCS12 -keystore "$ks" -storepass:env STORE_PASS -alias "$KEY_ALIAS" -file "$ks.der"
+          echo "$EXPECTED_CERT  $ks.der" | sha256sum -c -
+          keytool -certreq -storetype PKCS12 -keystore "$ks" -storepass:env STORE_PASS -keypass:env KEY_PASS -alias "$KEY_ALIAS" -file "$ks.csr"
+          openssl req -in "$ks.csr" -verify -noout
   android:
+    needs: identity
+    if: inputs.mode != 'verify'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -49,22 +84,14 @@ jobs:
           set -euo pipefail
           apk=build/app/outputs/flutter-apk/app-release.apk
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          if [[ -n "$STORE$STORE_PASS$KEY_ALIAS$KEY_PASS$EXPECTED_CERT" ]]; then
-            : "${STORE:?}" "${STORE_PASS:?}" "${KEY_ALIAS:?}" "${KEY_PASS:?}" "${EXPECTED_CERT:?}"
-            umask 077
-            ks=$(mktemp)
-            trap 'rm -f "$ks"' EXIT
-            printf '%s' "$STORE" | base64 -d > "$ks"
-            "$tools" sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out qiye-arm64.apk "$apk"
-          else
-            echo "::warning::Preview uses a temporary signing key"
-            cp "$apk" qiye-arm64.apk
-          fi
+          umask 077
+          ks=$(mktemp)
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$ks"
+          "$tools" sign --ks-type PKCS12 --ks "$ks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out qiye-arm64.apk "$apk"
           "$tools" verify --print-certs qiye-arm64.apk > certificate.txt
-          if [[ -n "$EXPECTED_CERT" ]]; then
-            actual=$(awk '/Signer #1 certificate SHA-256 digest:/{print $NF}' certificate.txt)
-            [[ "${actual,,}" == "${EXPECTED_CERT,,}" ]]
-          fi
+          actual=$(awk '/Signer #1 certificate SHA-256 digest:/{print $NF}' certificate.txt)
+          test -n "$EXPECTED_CERT" && test "$actual" = "$EXPECTED_CERT" || { echo "::error::APK certificate mismatch"; exit 1; }
           sha256sum qiye-arm64.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -75,3 +102,35 @@ jobs:
             app/certificate.txt
           if-no-files-found: error
           retention-days: 7
+  release:
+    if: inputs.mode == 'stable' || inputs.mode == 'beta'
+    needs: android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: qiye-android-arm64
+          path: verified
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          version=$(awk '/^version:/ {split($2, v, "[+]");print v[1]}' app/pubspec.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fq "const currentVersion = '$version';" app/lib/update.dart
+          tag="v$version"
+          args=()
+          if [[ "$MODE" == beta ]]; then
+            tag="$tag-beta.$GITHUB_RUN_NUMBER"
+            args+=(--prerelease)
+          fi
+          cd verified
+          sha256sum -c SHA256SUMS
+          gh release create "$tag" qiye-arm64.apk SHA256SUMS certificate.txt --target "$GITHUB_SHA" --title "栖页 $tag" --generate-notes "${args[@]}"

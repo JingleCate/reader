@@ -28,7 +28,7 @@ class Reading extends StatefulWidget {
 }
 
 class _ReadingState extends State<Reading> with WidgetsBindingObserver {
-  final scroll = ScrollController();
+  final scroll = ScrollController(keepScrollOffset: false);
   late final String path = widget.db.file(widget.book).path;
   late final BookFormat format = widget.book.format;
   List<Section> sections = [];
@@ -52,7 +52,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   }
 
   static const bridge = MethodChannel('qiye/files');
-  final textKey = GlobalKey();
+
   String get normalized => '$path.utf8';
   bool get txt => format == BookFormat.txt;
   String detected = '';
@@ -60,22 +60,28 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   Size? screen;
   int generation = 0;
   final cache = <int, String>{};
-  RenderParagraph? get paragraph {
-    final node = textKey.currentContext?.findRenderObject();
-    return node is RenderParagraph && node.hasSize ? node : null;
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final next = MediaQuery.sizeOf(context);
-    if (!prefs.paged && screen != null && next != screen && body != null && txt)
+    if (!prefs.paged &&
+        screen != null &&
+        next != screen &&
+        body != null &&
+        txt) {
+      origin = current;
+      revision++;
+      keys.clear();
       restore(0, visibleByte);
+    }
     screen = next;
   }
 
   Future<void> load({bool convert = false}) async {
+    changing = false;
     final g = ++generation;
+    prefetchRun++;
+    measured.clear();
     cache.clear();
     try {
       if (txt) {
@@ -300,12 +306,36 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   String keyOf(Section s) => format == BookFormat.txt
       ? 'byte:${s.start}'
       : Uri.encodeComponent(s.resource);
-  double get fraction =>
-      scroll.hasClients && scroll.position.maxScrollExtent > 0
-      ? (scroll.offset / scroll.position.maxScrollExtent)
-            .clamp(0.0, 1.0)
-            .toDouble()
-      : 0.0;
+  final deck = GlobalKey<PaperPagesState>();
+  final viewport = GlobalKey();
+  final keys = <int, GlobalKey>{};
+  final measured = <int, List<int>>{};
+  int origin = 0, prefetchRun = 0;
+  Object? metrics;
+  bool tracking = false, rebasing = false;
+  RenderParagraph? paragraphAt(int i) {
+    final node = keys[i]?.currentContext?.findRenderObject();
+    return node is RenderParagraph && node.attached && node.hasSize
+        ? node
+        : null;
+  }
+
+  Future<void> prefetch(int center) async {
+    final token = ++prefetchRun;
+    final radius = prefs.paged ? 1 : 3;
+    for (int distance = 1; distance <= radius; distance++) {
+      for (final i in [center + distance, center - distance]) {
+        if (i < 0 || i >= sections.length || cache.containsKey(i)) continue;
+        try {
+          final text = await readText(normalized, sections[i]);
+          if (!mounted || token != prefetchRun) return;
+          setState(() => cache[i] = text);
+        } on FileSystemException {
+          continue;
+        }
+      }
+    }
+  }
 
   void restore(double ratio, [int? byte]) {
     if (prefs.paged) {
@@ -319,18 +349,37 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     restoring = true;
     final id = revision;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || id != revision) return;
+      if (!mounted || id != revision || prefs.paged) return;
       if (scroll.hasClients) {
-        final max = scroll.position.maxScrollExtent;
-        double target = max * ratio.clamp(0.0, 1.0);
-        final render = paragraph;
-        if (txt && byte != null && render != null && body != null) {
-          final pos = offsetAt(body!, byte - sections[current].start);
-          target = render
-              .getOffsetForCaret(TextPosition(offset: pos), Rect.zero)
-              .dy;
+        final render = paragraphAt(current);
+        final box = viewport.currentContext?.findRenderObject();
+        if (render != null && box != null) {
+          final pos = byte == null
+              ? null
+              : offsetAt(body!, byte - sections[current].start);
+          final line = pos == null
+              ? (render.size.height - scroll.position.viewportDimension).clamp(
+                      0.0,
+                      double.infinity,
+                    ) *
+                    ratio
+              : render
+                    .getOffsetForCaret(TextPosition(offset: pos), Rect.zero)
+                    .dy;
+          final offset =
+              scroll.offset +
+              render.localToGlobal(Offset.zero, ancestor: box).dy +
+              line -
+              16;
+          scroll.jumpTo(
+            offset
+                .clamp(
+                  scroll.position.minScrollExtent,
+                  scroll.position.maxScrollExtent,
+                )
+                .toDouble(),
+          );
         }
-        scroll.jumpTo(target.clamp(0.0, max).toDouble());
       }
       restoring = false;
       record();
@@ -341,54 +390,160 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     if (i < 0 || i >= sections.length || changing) return;
     flush();
     changing = true;
-    final id = revision + 1;
+    final g = generation;
     try {
-      final text =
-          cache[i] ??
-          await (txt
-              ? readText(normalized, sections[i])
-              : readEpub(path, sections[i]));
-      if (!mounted) return;
-      changing = false;
-      revision = id;
-      current = i;
-      widget.db.prefer("chapter:" + widget.book.id, sections[i].title);
+      final text = cache[i] ?? await readText(normalized, sections[i]);
+      if (!mounted || generation != g) return;
+      revision++;
+      origin = current = i;
+      widget.db.prefer('chapter:' + widget.book.id, sections[i].title);
       error = null;
-      cache.clear();
+      cache[i] = text;
+      cache.removeWhere((n, _) => (i - n).abs() > 3);
+      measured.removeWhere((n, _) => !cache.containsKey(n));
+      keys.clear();
       setState(() => body = text);
       restore(ratio, byte);
-      if (txt) {
-        for (final next in [i + 1, i - 1]) {
-          if (next < 0 || next >= sections.length || revision != id) continue;
-          try {
-            final value = await readText(normalized, sections[next]);
-            if (mounted && revision == id) cache[next] = value;
-          } catch (_) {}
-        }
-      }
+      prefetch(i);
     } catch (_) {
+      if (mounted) setState(() => error = '本节无法读取，请检查文件或编码。');
+    } finally {
       changing = false;
-      if (mounted) setState(() => error = '本节无法读取，请切换章节或检查文件编码。');
     }
   }
 
   void record() {
-    if (restoring || body == null) return;
-    final b = widget.book;
-    if (txt) {
-      final render = paragraph;
-      if (render == null || !scroll.hasClients) return;
-      final at = render
-          .getPositionForOffset(Offset(0, scroll.offset + 1))
-          .offset;
-      final byte = sections[current].start + bytesAt(body!, at);
-      visibleByte = byte;
-      b.progress = (100 * byte / sections.last.end).floor();
-      schedule('utf8:$byte');
-    } else {
-      b.progress = (100 * (current + fraction) / sections.length).floor();
-      schedule('${keyOf(sections[current])}|${fraction.toStringAsFixed(7)}');
+    if (restoring ||
+        body == null ||
+        prefs.paged ||
+        !scroll.hasClients ||
+        !mounted)
+      return;
+    final box = viewport.currentContext?.findRenderObject();
+    if (box == null) return;
+    final pos = scroll.position;
+    int? index;
+    double best = double.infinity, local = 0;
+    RenderParagraph? paragraph;
+    for (final i in keys.keys) {
+      final r = paragraphAt(i);
+      if (r == null) continue;
+      final y = r.localToGlobal(Offset.zero, ancestor: box).dy;
+      if (!y.isFinite || y + r.size.height <= 16 || y >= best) continue;
+      best = y;
+      index = i;
+      paragraph = r;
+      local = 16 - y;
     }
+    if (index == null || paragraph == null) return;
+    final i = index;
+    final data = cache[i];
+    if (data == null) return;
+    final at = paragraph
+        .getPositionForOffset(
+          Offset(0, local.clamp(0.0, paragraph.size.height).toDouble() + 1),
+        )
+        .offset;
+    final byte = sections[i].start + bytesAt(data, at);
+    final b = widget.book;
+    final end =
+        i == sections.length - 1 && pos.extentAfter < 1 && pos.extentBefore > 0;
+    final progress = end ? 100 : (100 * byte / sections.last.end).floor();
+    final changed = i != current;
+    if (changed || progress != b.progress) {
+      setState(() {
+        current = i;
+        body = data;
+        b.progress = progress;
+      });
+      if (changed) {
+        widget.db.prefer('chapter:' + b.id, sections[i].title);
+        prefetch(i);
+      }
+    }
+    visibleByte = byte;
+    schedule('utf8:$byte');
+  }
+
+  void track(bool idle) {
+    if (restoring) return;
+    rebasing = idle;
+    if (tracking) return;
+    tracking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      tracking = false;
+      if (!mounted || prefs.paged || restoring || !scroll.hasClients) return;
+      record();
+      if (rebasing &&
+          (current - origin).abs() > 4 &&
+          !scroll.position.isScrollingNotifier.value) {
+        final r = paragraphAt(current);
+        final box = viewport.currentContext?.findRenderObject();
+        if (r == null || box == null) return;
+        final y = r.localToGlobal(Offset.zero, ancestor: box).dy;
+        restoring = true;
+        setState(() {
+          origin = current;
+          revision++;
+          keys.clear();
+          cache.removeWhere((n, _) => (current - n).abs() > 3);
+        });
+        final id = revision;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || revision != id || prefs.paged) return;
+          if (scroll.hasClients) scroll.jumpTo(16 - y);
+          restoring = false;
+        });
+      }
+    });
+  }
+
+  Widget continuous(TextStyle style) {
+    int first = origin, last = origin;
+    while (cache.containsKey(first - 1)) {
+      first--;
+    }
+    while (cache.containsKey(last + 1)) {
+      last++;
+    }
+    Widget chapter(int i) => Padding(
+      key: ValueKey(i),
+      padding: EdgeInsets.fromLTRB(prefs.margin, 16, prefs.margin, 8),
+      child: Text(
+        cache[i]!,
+        key: keys.putIfAbsent(i, () => GlobalKey()),
+        style: style,
+      ),
+    );
+    final center = ValueKey(('center', revision));
+    return NotificationListener<ScrollNotification>(
+      onNotification: (e) {
+        if (e is ScrollUpdateNotification || e is ScrollEndNotification)
+          track(e is ScrollEndNotification);
+        return false;
+      },
+      child: SizedBox.expand(
+        key: viewport,
+        child: CustomScrollView(
+          key: ValueKey(revision),
+          controller: scroll,
+          center: center,
+          physics: const ClampingScrollPhysics(),
+          slivers: [
+            if (origin > first)
+              SliverList.builder(
+                itemCount: origin - first,
+                itemBuilder: (_, j) => chapter(origin - j - 1),
+              ),
+            SliverList.builder(
+              key: center,
+              itemCount: last - origin + 1,
+              itemBuilder: (_, j) => chapter(origin + j),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void schedule(String anchor) {
@@ -428,8 +583,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
 
   late final Appearance prefs = Appearance(widget.db);
   List<int> pages = [0];
-  int page = 0, direction = 1;
-  double drag = 0;
+  int page = 0;
   bool changing = false;
   Object? layout;
   int? startByte;
@@ -439,8 +593,24 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   void locate() {
     final at = sections[current].start + bytesAt(body!, pages[page]);
     visibleByte = at;
-    widget.book.progress = (100 * at / sections.last.end).floor();
+    widget.book.progress =
+        current == sections.length - 1 && page == pages.length - 1
+        ? 100
+        : (100 * at / sections.last.end).floor();
     schedule('utf8:$at');
+  }
+
+  void commitPage(int d) {
+    if (!mounted || changing || body == null || !prefs.paged) return;
+    final next = page + d;
+    if (next >= 0 && next < pages.length) {
+      setState(() => page = next);
+      locate();
+    } else if (current + d >= 0 && current + d < sections.length) {
+      showSection(current + d, d < 0 ? 1 : 0);
+    } else {
+      auto?.cancel();
+    }
   }
 
   Future<void> turn(int d) async {
@@ -449,18 +619,13 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         body == null ||
         ModalRoute.of(context)?.isCurrent != true)
       return;
-    direction = d;
     if (prefs.paged) {
-      final next = page + d;
-      if (next >= 0 && next < pages.length) {
-        setState(() => page = next);
-        locate();
-        return;
-      }
+      if (deck.currentState != null) await deck.currentState!.go(d);
+      return;
     } else if (scroll.hasClients) {
       final pos = scroll.position;
       final target = (pos.pixels + d * (pos.viewportDimension - 36))
-          .clamp(0.0, pos.maxScrollExtent)
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent)
           .toDouble();
       if ((target - pos.pixels).abs() > 1) {
         await scroll.animateTo(
@@ -489,8 +654,16 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       setState(() {
         layout = null;
         startByte = saved;
+        if (!prefs.paged && origin != current) {
+          origin = current;
+          keys.clear();
+          revision++;
+        }
       });
-      if (body != null && !prefs.paged) restore(0, saved);
+      if (body != null && !prefs.paged) {
+        restore(0, saved);
+        prefetch(current);
+      }
     }, reading: true);
   }
 
@@ -505,33 +678,38 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   }
 
   Widget textView(BuildContext ctx, BoxConstraints box) {
-    final data = body!;
     final style = prefs.style;
     Widget child;
     if (prefs.paged) {
       final width = box.maxWidth - 2 * prefs.margin;
-      final key = (
-        revision,
+      final scale = MediaQuery.textScalerOf(ctx);
+      final sizes = (
         width,
         box.maxHeight,
-        style,
-        MediaQuery.textScalerOf(ctx),
+        style.fontFamily,
+        style.fontSize,
+        style.height,
+        style.letterSpacing,
+        scale,
       );
+      if (metrics != sizes) {
+        measured.clear();
+        metrics = sizes;
+      }
+      List<int> starts(int i) => measured.putIfAbsent(
+        i,
+        () => paginate(cache[i]!, style, width, box.maxHeight - 32, scale),
+      );
+      final key = (revision, sizes);
       if (layout != key) {
         layout = key;
-        pages = paginate(
-          data,
-          style,
-          width,
-          box.maxHeight - 32,
-          MediaQuery.textScalerOf(ctx),
-        );
+        pages = starts(current);
         final at = startByte ?? visibleByte;
         final offset = at == null
-            ? (data.length * startRatio).round()
-            : offsetAt(data, at - sections[current].start);
+            ? (body!.length * startRatio).round()
+            : offsetAt(body!, at - sections[current].start);
         page = pages
-            .lastIndexWhere((start) => start <= offset)
+            .lastIndexWhere((p) => p <= offset)
             .clamp(0, pages.length - 1)
             .toInt();
         startByte = null;
@@ -542,10 +720,18 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           }
         });
       }
-      child = ClipRect(
-        child: PaperPages(
-          Container(
-            key: ValueKey((revision, page)),
+      Widget? paper(int delta) {
+        int i = current, p = page + delta;
+        if (p < 0 || p >= pages.length) {
+          i += delta;
+          if (!cache.containsKey(i)) return null;
+          p = delta > 0 ? 0 : starts(i).length - 1;
+        }
+        final offsets = starts(i);
+        final data = cache[i]!;
+        return RepaintBoundary(
+          key: ValueKey((i, p, sizes)),
+          child: Container(
             color: prefs.paper,
             padding: EdgeInsets.symmetric(
               horizontal: prefs.margin,
@@ -554,45 +740,26 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
             alignment: Alignment.topLeft,
             child: Text(
               data.substring(
-                pages[page],
-                page + 1 < pages.length ? pages[page + 1] : null,
+                offsets[p],
+                p + 1 < offsets.length ? offsets[p + 1] : null,
               ),
               style: style,
               overflow: TextOverflow.clip,
             ),
           ),
-          prefs.mode,
-          direction,
-        ),
+        );
+      }
+
+      child = PaperPages(
+        key: deck,
+        page: paper(0)!,
+        next: paper(1),
+        previous: paper(-1),
+        mode: prefs.mode,
+        commit: commitPage,
       );
     } else {
-      child = NotificationListener<ScrollNotification>(
-        onNotification: (e) {
-          if (e is ScrollUpdateNotification) record();
-          if (e is OverscrollNotification && e.dragDetails != null)
-            drag += e.overscroll;
-          if (e is ScrollStartNotification) drag = 0;
-          if (e is ScrollEndNotification && drag.abs() > 55) {
-            final d = drag.sign.toInt();
-            drag = 0;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) turn(d);
-            });
-          }
-          return false;
-        },
-        child: SingleChildScrollView(
-          controller: scroll,
-          physics: const AlwaysScrollableScrollPhysics(
-            parent: ClampingScrollPhysics(),
-          ),
-          padding: EdgeInsets.symmetric(horizontal: prefs.margin, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [Text(data, key: textKey, style: style)],
-          ),
-        ),
-      );
+      child = continuous(style);
     }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -604,15 +771,6 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         } else {
           turn(n);
         }
-      },
-      onHorizontalDragStart: (_) => drag = 0,
-      onHorizontalDragCancel: () => drag = 0,
-      onHorizontalDragUpdate: (e) => drag += e.delta.dx,
-      onHorizontalDragEnd: (e) {
-        final speed = e.primaryVelocity ?? 0;
-        if (speed.abs() > 430 || drag.abs() > box.maxWidth * .19)
-          turn((speed.abs() > 430 ? speed : drag) > 0 ? -1 : 1);
-        drag = 0;
       },
       child: SizedBox.expand(child: child),
     );

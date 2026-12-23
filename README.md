@@ -14,7 +14,7 @@
 
 ## 预览构建
 
-在 Actions → Android ARM64 中手动运行，或更新主分支的 Android 工作流。成功后下载 qiye-android-arm64，保留 7 天。未配置栖页签名时使用临时测试签名，不保证跨构建覆盖安装。卸载会清除应用内副本和进度，请保留原书。
+在 Actions → Android ARM64 中手动运行，或更新主分支的 Android 工作流。成功后下载 qiye-android-arm64，保留 7 天。仅接受栖页长期签名，缺少密钥或证书不匹配均终止。旧临时签名测试包需先卸载。卸载会清除应用内副本和进度，请保留原书。
 
 源码位于 app。固定 Android 工程在 app/android，使用 Flutter 3.50.4、JDK 21 和 Gradle 缓存，详见 .github/workflows/android.yml。进度合并单测可单独运行 dart app/test/progress.dart。
 
@@ -24,4 +24,6 @@
 
 ## 签名配置
 
-长期签名使用四项 Actions Secrets（QIYE_KEYSTORE_BASE64、QIYE_STORE_PASSWORD、QIYE_KEY_ALIAS、QIYE_KEY_PASSWORD）和证书 SHA-256 指纹变量 QIYE_CERT_SHA256（连续十六进制，无冒号）。配置不全或指纹不符时停止打包。全部为空时只生成临时签名预览。产物包含 APK、校验和及公开证书信息。
+长期签名使用四项 Actions Secrets（QIYE_KEYSTORE_BASE64、QIYE_STORE_PASSWORD、QIYE_KEY_ALIAS、QIYE_KEY_PASSWORD）和证书 SHA-256 指纹变量 QIYE_CERT_SHA256（连续十六进制，无冒号）。配置不全或指纹不符时停止打包。全部为空时也会停止。产物包含 APK、校验和及公开证书信息。
+
+在 main 上手动运行 Android ARM64，选择 verify 仅检查密钥和证书，preview 生成 7 天预览，beta 创建预发布，stable 创建正式 Release。自动触发只生成预览。正式版和预览版共用栖页签名。应用只主动检查更高版本的正式 Release。

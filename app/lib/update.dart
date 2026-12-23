@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '0.6.1';
+const currentVersion = '0.6.3';
 const channel = MethodChannel('qiye/update');
 bool newer(String tag, String installed) {
   List<int>? parts(String s) {

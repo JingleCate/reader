@@ -30,41 +30,162 @@ List<int> paginate(
   return starts;
 }
 
-class PaperPages extends StatelessWidget {
+class PaperPages extends StatefulWidget {
   final Widget page;
+  final Widget? previous, next;
   final String mode;
-  final int direction;
-  const PaperPages(this.page, this.mode, this.direction, {super.key});
+  final ValueChanged<int> commit;
+  const PaperPages({
+    super.key,
+    required this.page,
+    required this.previous,
+    required this.next,
+    required this.mode,
+    required this.commit,
+  });
   @override
-  Widget build(BuildContext context) {
-    if (mode == '无动画' || MediaQuery.disableAnimationsOf(context)) return page;
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 230),
-      layoutBuilder: (current, old) => Stack(
-        fit: StackFit.expand,
-        children: direction < 0 && mode == '覆盖'
-            ? [?current, ...old]
-            : [...old, ?current],
-      ),
-      transitionBuilder: (child, animation) => AnimatedBuilder(
-        animation: animation,
-        child: child,
-        builder: (ctx, item) {
-          final entering = animation.status != AnimationStatus.reverse;
-          final stationary =
-              mode == '覆盖' && (direction > 0 ? !entering : entering);
-          final distance = stationary
-              ? 0.0
-              : (1 - Curves.easeOutCubic.transform(animation.value)) *
-                    direction *
-                    (entering ? 1 : -1);
-          return FractionalTranslation(
-            translation: Offset(distance, 0),
-            child: item,
-          );
-        },
-      ),
-      child: page,
-    );
+  State<PaperPages> createState() => PaperPagesState();
+}
+
+class PaperPagesState extends State<PaperPages>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _slide = AnimationController.unbounded(
+    vsync: this,
+  );
+  bool dragging = false;
+  double width = 1;
+  bool available(int d) =>
+      d > 0 ? widget.next != null : widget.previous != null;
+  @override
+  void didUpdateWidget(PaperPages old) {
+    super.didUpdateWidget(old);
+    if (old.page.key != widget.page.key || old.mode != widget.mode) {
+      dragging = false;
+      _slide.value = 0;
+    }
   }
+
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
+
+  Future<void> go(int d) async {
+    if (_slide.isAnimating || dragging) return;
+    if (!available(d)) {
+      widget.commit(d);
+      return;
+    }
+    await finish(d);
+  }
+
+  Future<void> finish(int d) async {
+    final target = -d.toDouble();
+    if (widget.mode != '无动画' && !MediaQuery.disableAnimationsOf(context)) {
+      try {
+        await _slide
+            .animateTo(
+              target,
+              duration: Duration(
+                milliseconds: ((target - _slide.value).abs() * 190)
+                    .round()
+                    .clamp(60, 200)
+                    .toInt(),
+              ),
+              curve: Curves.easeOutCubic,
+            )
+            .orCancel;
+      } on TickerCanceled {
+        return;
+      }
+    }
+    if (!mounted) return;
+    _slide.value = 0;
+    if (d != 0) widget.commit(d);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      width = box.maxWidth;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: (_) {
+          if (!_slide.isAnimating) dragging = true;
+        },
+        onHorizontalDragUpdate: (e) {
+          if (!dragging) return;
+          final x = (_slide.value + e.delta.dx / width)
+              .clamp(-1.0, 1.0)
+              .toDouble();
+          _slide.value = available(x < 0 ? 1 : -1) ? x : 0;
+        },
+        onHorizontalDragCancel: () {
+          if (dragging) {
+            dragging = false;
+            finish(0);
+          }
+        },
+        onHorizontalDragEnd: (e) {
+          if (!dragging) return;
+          dragging = false;
+          final v = e.primaryVelocity ?? 0;
+          final x = _slide.value;
+          final commit =
+              x != 0 &&
+              v * x.sign >= -240 &&
+              (x.abs() >= .24 || v * x.sign > 450);
+          finish(commit ? (x < 0 ? 1 : -1) : 0);
+        },
+        child: ClipRect(
+          child: AnimatedBuilder(
+            animation: _slide,
+            builder: (context, _) {
+              final x = _slide.value;
+              final move =
+                  widget.mode != '无动画' &&
+                  !MediaQuery.disableAnimationsOf(context);
+              if (x == 0 || !move) return widget.page;
+              final forward = x < 0;
+              final other = forward ? widget.next : widget.previous;
+              if (other == null) return widget.page;
+              final cover = widget.mode == '覆盖';
+              Widget sheet(Widget child, double offset, bool shadow) =>
+                  FractionalTranslation(
+                    translation: Offset(offset, 0),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        boxShadow: shadow
+                            ? const [
+                                BoxShadow(
+                                  color: Color(0x26000000),
+                                  blurRadius: 10,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: child,
+                    ),
+                  );
+              final current = sheet(
+                widget.page,
+                cover && !forward ? 0 : x,
+                forward && cover,
+              );
+              final adjacent = sheet(
+                other,
+                cover && forward ? 0 : x + (forward ? 1 : -1),
+                !forward && cover,
+              );
+              return Stack(
+                fit: StackFit.expand,
+                children: forward ? [adjacent, current] : [current, adjacent],
+              );
+            },
+          ),
+        ),
+      );
+    },
+  );
 }

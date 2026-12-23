@@ -182,7 +182,13 @@ class _ShelfState extends State<Bookshelf> {
   void toast(String message) {
     if (mounted)
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(message),
+            duration: const Duration(seconds: 2),
+          ),
+        );
   }
 
   void refresh() {
@@ -287,6 +293,10 @@ class _ShelfState extends State<Bookshelf> {
 
   Future<void> read(Book b) async {
     if (busy) return;
+    if (!db.file(b).existsSync()) {
+      toast('书籍副本缺失，请重新导入原文件');
+      return;
+    }
     if (selected.isNotEmpty) {
       toggle(b);
       return;
@@ -677,6 +687,7 @@ class _ShelfState extends State<Bookshelf> {
     bool checked = false,
   }) {
     return InkWell(
+      borderRadius: BorderRadius.circular(12),
       onTap: open,
       onLongPress: hold,
       child: Padding(
@@ -728,21 +739,27 @@ class _ShelfState extends State<Bookshelf> {
     final b = active.firstOrNull;
     if (books.isEmpty)
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(f.FLucideIcons.bookOpen, size: 56, color: accent),
-            const SizedBox(height: 22),
-            const Text('把喜欢的书带到栖页', style: heading),
-            const SizedBox(height: 12),
-            const Text('支持 TXT、EPUB 和 PDF'),
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: () => pick(false),
-              child: const Text('导入书籍'),
-            ),
-            TextButton(onPressed: () => pick(true), child: const Text('扫描文件夹')),
-          ],
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(f.FLucideIcons.bookOpen, size: 56, color: accent),
+              const SizedBox(height: 22),
+              const Text('把喜欢的书带到栖页', style: heading),
+              const SizedBox(height: 12),
+              const Text('支持 TXT、EPUB 和 PDF'),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: () => pick(false),
+                child: const Text('导入书籍'),
+              ),
+              TextButton(
+                onPressed: () => pick(true),
+                child: const Text('扫描文件夹'),
+              ),
+            ],
+          ),
         ),
       );
     return ListView(
@@ -947,11 +964,11 @@ class _ShelfState extends State<Bookshelf> {
             item(
               f.FLucideIcons.info,
               '关于栖页',
-              '0.6.1',
+              '0.6.3',
               () => showAboutDialog(
                 context: context,
                 applicationName: '栖页',
-                applicationVersion: '0.6.1',
+                applicationVersion: '0.6.3',
                 children: [const Text('本地阅读 · TXT、EPUB、PDF')],
               ),
             ),
@@ -1010,7 +1027,15 @@ class _ShelfState extends State<Bookshelf> {
     if (sort == '最近阅读') list.sort((a, b) => b.updated.compareTo(a.updated));
     final inner =
         tab == 1 && (editing || searching || hidden || root.isNotEmpty);
-    void changeTab(int i) => setState(() => tab = i);
+    void changeTab(int i) {
+      if (tab == i) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() => tab = i);
+    }
+
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 190);
     Widget tile(Book b) {
       final checked = selected.contains(b);
       void open() {
@@ -1036,7 +1061,8 @@ class _ShelfState extends State<Bookshelf> {
           checked: checked,
           more: more,
         );
-      return GestureDetector(
+      return InkWell(
+        borderRadius: BorderRadius.circular(10),
         onTap: open,
         onLongPress: () => toggle(b),
         child: Column(
@@ -1204,13 +1230,18 @@ class _ShelfState extends State<Bookshelf> {
                 children: [
                   for (final i in [0, 1, 2])
                     f.FBottomNavigationBarItem(
-                      icon: Icon(
-                        [
-                          f.FLucideIcons.bookOpen,
-                          f.FLucideIcons.libraryBig,
-                          f.FLucideIcons.settings2,
-                        ][i],
-                        color: i == tab ? accent : null,
+                      icon: AnimatedScale(
+                        scale: tab == i ? 1.11 : 1,
+                        duration: duration,
+                        curve: Curves.easeOutCubic,
+                        child: Icon(
+                          [
+                            f.FLucideIcons.bookOpen,
+                            f.FLucideIcons.libraryBig,
+                            f.FLucideIcons.settings2,
+                          ][i],
+                          color: i == tab ? accent : null,
+                        ),
                       ),
                       label: Text(
                         ['阅读', '书架', '设置'][i],
@@ -1220,192 +1251,219 @@ class _ShelfState extends State<Bookshelf> {
                 ],
               ),
         body: SafeArea(
-          child: tab == 0
-              ? home(books)
-              : tab == 2
-              ? settings()
-              : CustomScrollView(
-                  key: PageStorageKey(
-                    'shelf:$root:$byFolder:$hidden:$searching',
-                  ),
-                  slivers: [
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
-                      sliver: SliverToBoxAdapter(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (!editing && !hidden && !searching) ...[
-                              if (root.isEmpty)
-                                Container(
-                                  padding: const EdgeInsets.all(4),
-                                  margin: const EdgeInsets.only(bottom: 16),
-                                  decoration: BoxDecoration(
-                                    color: colors.surfaceContainerLow,
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      for (final v in [false, true])
-                                        Expanded(
-                                          child: GestureDetector(
-                                            onTap: () => setState(() {
-                                              byFolder = v;
-                                              db.prefer(
-                                                'view',
-                                                v ? '文件夹' : '全部书籍',
-                                              );
-                                            }),
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                milliseconds: 160,
-                                              ),
-                                              alignment: Alignment.center,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    vertical: 10,
+          child: AnimatedSwitcher(
+            duration: duration,
+            reverseDuration: const Duration(milliseconds: 110),
+            switchInCurve: Curves.easeOutCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(0, .018),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            ),
+            child: KeyedSubtree(
+              key: ValueKey(tab),
+              child: tab == 0
+                  ? home(books)
+                  : tab == 2
+                  ? settings()
+                  : CustomScrollView(
+                      key: PageStorageKey(
+                        'shelf:$root:$byFolder:$hidden:$searching',
+                      ),
+                      slivers: [
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (!editing && !hidden && !searching) ...[
+                                  if (root.isEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.all(4),
+                                      margin: const EdgeInsets.only(bottom: 16),
+                                      decoration: BoxDecoration(
+                                        color: colors.surfaceContainerLow,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          for (final v in [false, true])
+                                            Expanded(
+                                              child: GestureDetector(
+                                                onTap: () => setState(() {
+                                                  byFolder = v;
+                                                  db.prefer(
+                                                    'view',
+                                                    v ? '文件夹' : '全部书籍',
+                                                  );
+                                                }),
+                                                child: AnimatedContainer(
+                                                  duration: const Duration(
+                                                    milliseconds: 160,
                                                   ),
-                                              decoration: BoxDecoration(
-                                                color: byFolder == v
-                                                    ? colors.surface
-                                                    : Colors.transparent,
-                                                borderRadius:
-                                                    BorderRadius.circular(11),
-                                              ),
-                                              child: Text(
-                                                v ? '文件夹' : '全部书籍',
-                                                style: TextStyle(
-                                                  color: byFolder == v
-                                                      ? accent
-                                                      : colors.onSurfaceVariant,
-                                                  fontWeight: FontWeight.w600,
+                                                  alignment: Alignment.center,
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 10,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: byFolder == v
+                                                        ? colors.surface
+                                                        : Colors.transparent,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          11,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    v ? '文件夹' : '全部书籍',
+                                                    style: TextStyle(
+                                                      color: byFolder == v
+                                                          ? accent
+                                                          : colors
+                                                                .onSurfaceVariant,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
                                             ),
+                                        ],
+                                      ),
+                                    ),
+                                  if (inFolder) ...[
+                                    folderGrid(books),
+                                    Text(
+                                      (root.isEmpty ? '未归类  ' : '本层书籍  ') +
+                                          list.length.toString(),
+                                      style: heading,
+                                    ),
+                                  ] else
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              children: [
+                                                for (final v in [
+                                                  '全部',
+                                                  '在读',
+                                                  '未读',
+                                                  '已读',
+                                                ])
+                                                  TextButton(
+                                                    onPressed: () => setState(
+                                                      () => filter = v,
+                                                    ),
+                                                    style: TextButton.styleFrom(
+                                                      minimumSize: const Size(
+                                                        54,
+                                                        38,
+                                                      ),
+                                                      backgroundColor:
+                                                          v == filter
+                                                          ? colors.onSurface
+                                                          : null,
+                                                      foregroundColor:
+                                                          v == filter
+                                                          ? colors.surface
+                                                          : colors.onSurface,
+                                                    ),
+                                                    child: Text(
+                                                      v == '全部'
+                                                          ? '全部 ' +
+                                                                books.length
+                                                                    .toString()
+                                                          : v,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                    ],
-                                  ),
-                                ),
-                              if (inFolder) ...[
-                                folderGrid(books),
-                                Text(
-                                  (root.isEmpty ? '未归类  ' : '本层书籍  ') +
-                                      list.length.toString(),
-                                  style: heading,
-                                ),
-                              ] else
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        child: Row(
-                                          children: [
-                                            for (final v in [
-                                              '全部',
-                                              '在读',
-                                              '未读',
-                                              '已读',
-                                            ])
-                                              TextButton(
-                                                onPressed: () =>
-                                                    setState(() => filter = v),
-                                                style: TextButton.styleFrom(
-                                                  minimumSize: const Size(
-                                                    54,
-                                                    38,
-                                                  ),
-                                                  backgroundColor: v == filter
-                                                      ? colors.onSurface
-                                                      : null,
-                                                  foregroundColor: v == filter
-                                                      ? colors.surface
-                                                      : colors.onSurface,
-                                                ),
-                                                child: Text(
-                                                  v == '全部'
-                                                      ? '全部 ' +
-                                                            books.length
-                                                                .toString()
-                                                      : v,
-                                                ),
-                                              ),
-                                          ],
+                                        IconButton(
+                                          tooltip: '切换布局',
+                                          onPressed: () => setState(() {
+                                            grid = !grid;
+                                            db.prefer(
+                                              'layout',
+                                              grid ? 'grid' : 'list',
+                                            );
+                                          }),
+                                          icon: Icon(
+                                            grid
+                                                ? f.FLucideIcons.list
+                                                : f.FLucideIcons.layoutGrid,
+                                          ),
                                         ),
+                                      ],
+                                    ),
+                                ],
+                                if (list.isEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 48,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        searching
+                                            ? '没有匹配的书籍'
+                                            : hidden
+                                            ? '没有移出的书籍'
+                                            : '这里还没有书籍',
                                       ),
                                     ),
-                                    IconButton(
-                                      tooltip: '切换布局',
-                                      onPressed: () => setState(() {
-                                        grid = !grid;
-                                        db.prefer(
-                                          'layout',
-                                          grid ? 'grid' : 'list',
-                                        );
-                                      }),
-                                      icon: Icon(
-                                        grid
-                                            ? f.FLucideIcons.list
-                                            : f.FLucideIcons.layoutGrid,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                            ],
-                            if (list.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 48,
-                                ),
-                                child: Center(
-                                  child: Text(
-                                    searching
-                                        ? '没有匹配的书籍'
-                                        : hidden
-                                        ? '没有移出的书籍'
-                                        : '这里还没有书籍',
                                   ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
-                      sliver: grid && !inFolder
-                          ? SliverGrid.builder(
-                              itemCount: list.length,
-                              gridDelegate:
-                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount:
-                                        MediaQuery.sizeOf(context).width < 350
-                                        ? 2
-                                        : 3,
-                                    crossAxisSpacing: 13,
-                                    mainAxisSpacing: 16,
-                                    mainAxisExtent:
-                                        (MediaQuery.sizeOf(context).width -
-                                                66) /
-                                            (MediaQuery.sizeOf(context).width <
-                                                    350
-                                                ? 2
-                                                : 3) *
-                                            1.42 +
-                                        MediaQuery.textScalerOf(context)
-                                            .scale(46) +
-                                        40,
-                                  ),
-                              itemBuilder: (_, i) => tile(list[i]),
-                            )
-                          : SliverList.builder(
-                              itemCount: list.length,
-                              itemBuilder: (_, i) => tile(list[i]),
+                              ],
                             ),
+                          ),
+                        ),
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+                          sliver: grid && !inFolder
+                              ? SliverGrid.builder(
+                                  itemCount: list.length,
+                                  gridDelegate:
+                                      SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount:
+                                            MediaQuery.sizeOf(context).width <
+                                                350
+                                            ? 2
+                                            : 3,
+                                        crossAxisSpacing: 13,
+                                        mainAxisSpacing: 16,
+                                        mainAxisExtent:
+                                            (MediaQuery.sizeOf(context).width -
+                                                    66) /
+                                                (MediaQuery.sizeOf(context)
+                                                            .width <
+                                                        350
+                                                    ? 2
+                                                    : 3) *
+                                                1.42 +
+                                            MediaQuery.textScalerOf(context)
+                                                .scale(46) +
+                                            40,
+                                      ),
+                                  itemBuilder: (_, i) => tile(list[i]),
+                                )
+                              : SliverList.builder(
+                                  itemCount: list.length,
+                                  itemBuilder: (_, i) => tile(list[i]),
+                                ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+            ),
+          ),
         ),
       ),
     );

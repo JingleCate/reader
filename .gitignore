@@ -22,3 +22,8 @@ __pycache__/
 .flutter-plugins-dependencies
 *.iml
 .idea/
+
+/.qiye-signing/
+*.p12
+*.pfx
+*.dpapi
