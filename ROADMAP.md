@@ -79,3 +79,4 @@ P7 暂停。先试用阅读首页、书架、设置、两层虚拟文件夹和�
 - 本地隔离环境通过 25 项 Flutter 测试及万章 TXT、进度脚本。覆盖原文锚点、跨日去重、空库恢复、损坏拒绝、重复导入、定时停止。本地未编译 PDFium，未执行设备 TTS 和 Android 文件选择器。
 - 下一步用签名预览验证旧版覆盖安装、系统文件选择、离线语音、玻璃性能、不同格式的跳转，以及大文件备份恢复。局域网同步继续搁置。
 - 2026-12-23 · [Android ARM64 #10](https://github.com/JingleCate/reader/actions/runs/51303698646) 通过正式依赖测试、静态分析、编译和长期签名验签。[0.7.0 签名预览包](https://github.com/JingleCate/reader/actions/runs/51303698646/artifacts/17650082040) 保留至 2026-12-30 18:01（北京时间），未发布 Release。
+- 2026-12-23 · [栖页 v0.7.0 正式版](https://github.com/JingleCate/reader/releases/tag/v0.7.0) 已发布，复用 #10 签名 APK（版本码 10）。[发布检查](https://github.com/JingleCate/reader/actions/runs/51304943658) 已验证签名、版本、下载地址和最新正式版接口返回的 SHA-256。
