@@ -1,3 +1,5 @@
+import 'package:forui/forui.dart' as f;
+
 import 'dart:io';
 
 import 'package:flutter/rendering.dart';
@@ -33,7 +35,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   int current = 0;
   String? body, error, pending;
 
-  bool controls = true, restoring = false;
+  bool controls = false, restoring = false;
   Timer? delay;
   int revision = 0;
 
@@ -93,7 +95,11 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         }
       }
       final toc = txt
-          ? await compute(cachedIndex, (normalized, widget.book.rule))
+          ? await compute(groupIndex, (
+              normalized,
+              widget.book.rule,
+              widget.db.pref("chapters", "自动识别") == "自动识别",
+            ))
           : await compute(indexEpub, path);
       if (!mounted || generation != g) return;
       sections = toc;
@@ -346,6 +352,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       changing = false;
       revision = id;
       current = i;
+      widget.db.prefer("chapter:" + widget.book.id, sections[i].title);
       error = null;
       cache.clear();
       setState(() => body = text);
@@ -471,16 +478,20 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     await showSection(current + d, d < 0 ? 1 : 0);
   }
 
-  Future<void> customize() async {
+  Future<void> customize(String panel) async {
     final saved = visibleByte;
-    await prefs.settings(context, () {
+    await prefs.panel(context, panel, () {
+      if (panel == "纸张与亮度") {
+        if (mounted) setState(() {});
+        return;
+      }
       if (!mounted) return;
       setState(() {
         layout = null;
         startByte = saved;
       });
       if (body != null && !prefs.paged) restore(0, saved);
-    });
+    }, reading: true);
   }
 
   void autoTurn() {
@@ -578,11 +589,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           padding: EdgeInsets.symmetric(horizontal: prefs.margin, vertical: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(data, key: textKey, style: style),
-              if (current + 1 < sections.length)
-                TextButton(onPressed: () => turn(1), child: const Text('下一节')),
-            ],
+            children: [Text(data, key: textKey, style: style)],
           ),
         ),
       );
@@ -591,6 +598,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       behavior: HitTestBehavior.opaque,
       onTapUp: (d) {
         final n = prefs.tap(d.localPosition.dx / box.maxWidth);
+        if (n == 2) return;
         if (n == 0) {
           setState(() => controls = !controls);
         } else {
@@ -611,143 +619,460 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   }
 
   Future<void> contents() async {
+    final controller = ScrollController(
+      initialScrollOffset: current > 2 ? (current - 2) * 60.0 : 0,
+    );
+    String q = '';
+    bool reverse = false;
     final index = await showModalBottomSheet<int>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
-      builder: (ctx) => ListView.builder(
-        itemCount: sections.length,
-        itemExtent: 56,
-        controller: ScrollController(
-          initialScrollOffset: (current > 2 ? current - 2 : 0) * 56.0,
-        ),
-        itemBuilder: (_, i) => ListTile(
-          selected: i == current,
-          title: Text(sections[i].title, overflow: TextOverflow.ellipsis),
-          onTap: () => Navigator.pop(ctx, i),
-        ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) {
+          final ids = [
+            for (int i = 0; i < sections.length; i++)
+              if ((sections[i].resource + sections[i].title).contains(q)) i,
+          ];
+          if (reverse) ids.sort((a, b) => b.compareTo(a));
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(ctx).height * .74,
+              child: Column(
+                children: [
+                  ListTile(
+                    title: const Text(
+                      '目录',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    subtitle: Text(widget.book.title),
+                    trailing: TextButton(
+                      onPressed: () {
+                        refresh(() => reverse = !reverse);
+                        controller.jumpTo(0);
+                      },
+                      child: Text(reverse ? '正序' : '倒序'),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        hintText: '搜索章节',
+                        prefixIcon: Icon(Icons.search),
+                      ),
+                      onChanged: (v) {
+                        refresh(() => q = v.trim());
+                        controller.jumpTo(0);
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView.builder(
+                      controller: controller,
+                      itemCount: ids.length,
+                      itemExtent: 60,
+                      itemBuilder: (_, k) {
+                        final i = ids[k], s = sections[i];
+                        return ListTile(
+                          selected: i == current,
+                          selectedTileColor: Theme.of(ctx)
+                              .colorScheme
+                              .primaryContainer,
+                          title: Text(
+                            s.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: s.resource.isEmpty
+                              ? null
+                              : Text(
+                                  s.resource,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                          dense: true,
+                          onTap: () => Navigator.pop(ctx, i),
+                        );
+                      },
+                    ),
+                  ),
+                  TextButton.icon(
+                    icon: const Icon(Icons.my_location),
+                    label: const Text('当前章节'),
+                    onPressed: () {
+                      refresh(() => q = '');
+                      FocusScope.of(ctx).unfocus();
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (controller.hasClients)
+                          controller.jumpTo(
+                            ((reverse
+                                            ? sections.length - current - 1
+                                            : current) *
+                                        60.0 -
+                                    100)
+                                .clamp(0.0, controller.position.maxScrollExtent)
+                                .toDouble(),
+                          );
+                      });
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
     if (index != null && mounted) showSection(index);
+  }
+
+  Widget menu(BuildContext ctx) {
+    final night = prefs.theme >= 3;
+    final bg = night ? const Color(0xff252c2a) : Colors.white;
+    final fg = night ? const Color(0xffccd2cc) : const Color(0xff192724);
+    void hide() => setState(() => controls = false);
+    Widget tool(String label, IconData icon, VoidCallback action) => Expanded(
+      child: InkWell(
+        onTap: () {
+          hide();
+          action();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22),
+              const SizedBox(height: 7),
+              Text(label, style: TextStyle(fontSize: 13, color: fg)),
+            ],
+          ),
+        ),
+      ),
+    );
+    return Theme(
+      data: ThemeData(
+        brightness: night ? Brightness.dark : Brightness.light,
+        colorSchemeSeed: const Color(0xff13654f),
+      ),
+      child: IconTheme(
+        data: IconThemeData(color: fg),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Material(
+              color: bg,
+              elevation: 1,
+              child: Row(
+                children: [
+                  BackButton(onPressed: () => Navigator.pop(ctx)),
+                  Expanded(
+                    child: Text(
+                      widget.book.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '全文搜索',
+                    onPressed: () {
+                      hide();
+                      search();
+                    },
+                    icon: const Icon(f.FLucideIcons.search),
+                  ),
+                  IconButton(
+                    tooltip: '自动翻页',
+                    onPressed: () => autoTurn(),
+                    icon: Icon(
+                      auto?.isActive == true
+                          ? f.FLucideIcons.pause
+                          : f.FLucideIcons.play,
+                      size: 19,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '编码与分章',
+                    onPressed: () {
+                      hide();
+                      options();
+                    },
+                    icon: const Icon(f.FLucideIcons.slidersHorizontal),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Material(
+                  color: bg,
+                  elevation: 8,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(22),
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(9, 18, 9, 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  sections[current].title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '第 ' +
+                                    (current + 1).toString() +
+                                    ' / ' +
+                                    sections.length.toString() +
+                                    ' 章',
+                              ),
+                            ],
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            IconButton(
+                              onPressed: current > 0
+                                  ? () => showSection(current - 1)
+                                  : null,
+                              tooltip: '上一章',
+                              icon: const Icon(Icons.chevron_left),
+                            ),
+                            Expanded(
+                              child: ChapterSlider(
+                                current,
+                                sections.length,
+                                showSection,
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: current + 1 < sections.length
+                                  ? () => showSection(current + 1)
+                                  : null,
+                              tooltip: '下一章',
+                              icon: const Icon(Icons.chevron_right),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 1),
+                        Row(
+                          children: [
+                            tool('目录', f.FLucideIcons.list, contents),
+                            tool(
+                              '亮度',
+                              f.FLucideIcons.sun,
+                              () => customize('纸张与亮度'),
+                            ),
+                            tool(
+                              '排版',
+                              f.FLucideIcons.type,
+                              () => customize('字体与排版'),
+                            ),
+                            tool(
+                              '翻页',
+                              f.FLucideIcons.bookOpen,
+                              () => customize('翻页与手势'),
+                            ),
+                            tool(
+                              night ? '日间' : '夜间',
+                              night ? f.FLucideIcons.sun : f.FLucideIcons.moon,
+                              () {
+                                if (!night)
+                                  widget.db.prefer(
+                                    'day',
+                                    prefs.theme.toString(),
+                                  );
+                                setState(
+                                  () => prefs.theme = night
+                                      ? int.parse(widget.db.pref('day', '0'))
+                                      : 3,
+                                );
+                                prefs.save();
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     if (format == BookFormat.pdf) return PdfScreen(widget.db, widget.book);
     if (!txt) return EpubScreen(widget.db, widget.book);
-    return Scaffold(
-      backgroundColor: prefs.paper,
-      body: SafeArea(
-        child: Column(
-          children: [
-            if (controls || error != null)
-              Row(
-                children: [
-                  BackButton(color: prefs.ink),
-                  Expanded(
-                    child: Text(
-                      widget.book.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: prefs.ink),
-                    ),
-                  ),
-                  if (body != null)
-                    IconButton(
-                      color: prefs.ink,
-                      tooltip: '全文搜索',
-                      onPressed: search,
-                      icon: const Icon(Icons.search_rounded),
-                    ),
-                  if (body != null || error != null)
-                    IconButton(
-                      color: prefs.ink,
-                      tooltip: '编码与分章',
-                      onPressed: options,
-                      icon: const Icon(Icons.tune_rounded),
-                    ),
-                ],
-              ),
-            if (body != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 4,
-                ),
-                child: Row(
+    final label = TextStyle(color: prefs.ink.withAlpha(162), fontSize: 12);
+    return PopScope(
+      canPop: !controls,
+      onPopInvokedWithResult: (ok, _) {
+        if (!ok) setState(() => controls = false);
+      },
+      child: Scaffold(
+        backgroundColor: prefs.paper,
+        resizeToAvoidBottomInset: false,
+        body: SafeArea(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (error != null)
+                Column(
                   children: [
+                    Row(
+                      children: [
+                        BackButton(color: prefs.ink),
+                        TextButton(
+                          onPressed: options,
+                          child: const Text('调整编码与分章'),
+                        ),
+                      ],
+                    ),
                     Expanded(
-                      child: Text(
-                        sections[current].title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: prefs.ink.withAlpha(155),
-                          fontSize: 12,
+                      child: Center(
+                        child: Text(error!, style: TextStyle(color: prefs.ink)),
+                      ),
+                    ),
+                  ],
+                )
+              else if (body == null)
+                const Center(child: CircularProgressIndicator())
+              else
+                ReaderViewport(
+                  controls,
+                  menu(context),
+                  Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                widget.book.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: label,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                sections[current].title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.end,
+                                style: label,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    if (prefs.paged)
-                      Text(
-                        '${page + 1} / ${pages.length}',
-                        style: TextStyle(color: prefs.ink, fontSize: 12),
+                      Expanded(child: LayoutBuilder(builder: textView)),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              prefs.paged
+                                  ? '本章 ' +
+                                        (page + 1).toString() +
+                                        ' / ' +
+                                        pages.length.toString()
+                                  : '第 ' + (current + 1).toString() + ' 章',
+                              style: label,
+                            ),
+                            Text(
+                              '全书 ' + widget.book.progress.toString() + '%',
+                              style: label,
+                            ),
+                          ],
+                        ),
                       ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            Expanded(
-              child: error != null
-                  ? Center(
-                      child: Text(error!, style: TextStyle(color: prefs.ink)),
-                    )
-                  : body == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : LayoutBuilder(builder: textView),
-            ),
-            if (controls && body != null)
-              IconTheme(
-                data: IconThemeData(color: prefs.ink),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    IconButton(
-                      onPressed: contents,
-                      tooltip: '目录',
-                      icon: const Icon(Icons.toc_rounded),
-                    ),
-                    IconButton(
-                      onPressed: () => showSection(current - 1),
-                      tooltip: '上一节',
-                      icon: const Icon(Icons.chevron_left_rounded),
-                    ),
-                    Text(
-                      '${current + 1} / ${sections.length}',
-                      style: TextStyle(color: prefs.ink, fontSize: 12),
-                    ),
-                    IconButton(
-                      onPressed: () => showSection(current + 1),
-                      tooltip: '下一节',
-                      icon: const Icon(Icons.chevron_right_rounded),
-                    ),
-                    IconButton(
-                      onPressed: autoTurn,
-                      tooltip: '自动翻页 · 22 秒',
-                      icon: Icon(
-                        auto?.isActive == true
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: customize,
-                      tooltip: '阅读设置',
-                      icon: const Icon(Icons.text_fields_rounded),
-                    ),
-                  ],
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+class ChapterSlider extends StatefulWidget {
+  final int current, count;
+  final ValueChanged<int> jump;
+  const ChapterSlider(this.current, this.count, this.jump, {super.key});
+  @override
+  State<ChapterSlider> createState() => _ChapterSliderState();
+}
+
+class _ChapterSliderState extends State<ChapterSlider> {
+  double? value;
+  @override
+  Widget build(BuildContext context) => Slider(
+    value: value ?? widget.current.toDouble(),
+    max: widget.count > 1 ? widget.count - 1.0 : 1.0,
+    divisions: widget.count > 1 ? widget.count - 1 : 1,
+    label: ((value?.round() ?? widget.current) + 1).toString(),
+    onChanged: widget.count < 2 ? null : (v) => setState(() => value = v),
+    onChangeEnd: (v) {
+      setState(() => value = null);
+      widget.jump(v.round());
+    },
+  );
+}
+
+class ReaderViewport extends StatelessWidget {
+  final bool controls;
+  final Widget menu, body;
+  const ReaderViewport(this.controls, this.menu, this.body, {super.key});
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      body,
+      Positioned.fill(
+        child: IgnorePointer(
+          ignoring: !controls,
+          child: AnimatedOpacity(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 170),
+            opacity: controls ? 1 : 0,
+            child: menu,
+          ),
+        ),
+      ),
+    ],
+  );
 }

@@ -97,6 +97,44 @@ private var keys = false
     }
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+val apk = File(cacheDir, "updates/qiye.apk")
+        MethodChannel(engine.dartExecutor.binaryMessenger, "qiye/update").setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "allowed" -> result.success(android.os.Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())
+                    "permission" -> {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
+                        result.success(null)
+                    }
+                    "verify", "install" -> {
+                        @Suppress("DEPRECATION")
+                        val flags = if (android.os.Build.VERSION.SDK_INT >= 28)
+                            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
+                        val next = packageManager.getPackageArchiveInfo(apk.path, flags) ?: error("安装包无法读取")
+                        val current = packageManager.getPackageInfo(packageName, flags)
+                        check(next.packageName == packageName) { "安装包与当前应用不符" }
+                        @Suppress("DEPRECATION")
+                        fun code(p: android.content.pm.PackageInfo) = if (android.os.Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
+                        @Suppress("DEPRECATION")
+                        fun signatures(p: android.content.pm.PackageInfo) = if (android.os.Build.VERSION.SDK_INT >= 28)
+                            p.signingInfo?.apkContentsSigners?.toSet() else p.signatures?.toSet()
+                        val certs = signatures(current)
+                        check(!certs.isNullOrEmpty() && certs == signatures(next)) { "签名不同，无法覆盖安装。请保留当前应用与数据。" }
+                        check(code(next) > code(current)) { "安装包版本不高于当前版本" }
+                        if (call.method == "install") {
+                            val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".updates", apk)
+                            startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        }
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) {
+                result.error("update", e.message, null)
+            }
+        }
+
         controls=MethodChannel(engine.dartExecutor.binaryMessenger,"qiye/controls")
         controls?.setMethodCallHandler { call, result ->
             keys=call.argument<Boolean>("volume") ?: false

@@ -27,7 +27,7 @@ class _EpubState extends State<EpubScreen> {
   String resource = '', position = '', url = '', fragment = '';
   List<num> point = [-1, 0, 0];
   File? temp;
-  bool loading = true, failed = false, bars = true;
+  bool loading = true, failed = false, bars = false;
   int epoch = 0;
   int get current => index!.spine.indexOf(resource);
   @override
@@ -175,6 +175,7 @@ class _EpubState extends State<EpubScreen> {
         break;
       case 'tap':
         final d = prefs.tap((m[2] as num).toDouble());
+        if (d == 2) return;
         if (d == 0) {
           setState(() => bars = !bars);
         } else {
@@ -232,45 +233,18 @@ class _EpubState extends State<EpubScreen> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: history.isEmpty,
+    canPop: history.isEmpty && !bars,
     onPopInvokedWithResult: (ok, _) {
-      if (!ok && history.isNotEmpty) resume(history.removeLast());
+      if (!ok) {
+        if (history.isNotEmpty) {
+          resume(history.removeLast());
+        } else {
+          setState(() => bars = false);
+        }
+      }
     },
     child: Scaffold(
-      appBar: bars || failed || history.isNotEmpty
-          ? AppBar(
-              title: Text(
-                history.isEmpty ? widget.book.title : '返回原文',
-                maxLines: 1,
-              ),
-              actions: [
-                if (!loading && !failed)
-                  IconButton(
-                    tooltip: original ? '切换重排' : '切换原书样式',
-                    icon: Icon(
-                      original ? Icons.article : Icons.article_outlined,
-                    ),
-                    onPressed: () {
-                      original = !original;
-                      widget.db.prefer('epubStyle', original ? '1' : '0');
-                      open(resource, at: point);
-                    },
-                  ),
-                if (!loading && !failed)
-                  IconButton(
-                    icon: const Icon(Icons.text_fields),
-                    onPressed: () async {
-                      await prefs.settings(context, () {}, epub: true);
-                      if (mounted) {
-                        original = false;
-                        widget.db.prefer('epubStyle', '0');
-                        open(resource, at: point);
-                      }
-                    },
-                  ),
-              ],
-            )
-          : null,
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: Stack(
           fit: StackFit.expand,
@@ -292,37 +266,95 @@ class _EpubState extends State<EpubScreen> {
                       : const CircularProgressIndicator(),
                 ),
               ),
+
+            Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                height: 56,
+                child: bars || failed || history.isNotEmpty
+                    ? AppBar(
+                        primary: false,
+                        title: Text(
+                          history.isEmpty ? widget.book.title : '返回原文',
+                          maxLines: 1,
+                        ),
+                        actions: [
+                          if (!loading && !failed)
+                            IconButton(
+                              tooltip: original ? '切换重排' : '切换原书样式',
+                              icon: Icon(
+                                original
+                                    ? Icons.article
+                                    : Icons.article_outlined,
+                              ),
+                              onPressed: () {
+                                original = !original;
+                                widget.db.prefer(
+                                  'epubStyle',
+                                  original ? '1' : '0',
+                                );
+                                open(resource, at: point);
+                              },
+                            ),
+                          if (!loading && !failed)
+                            IconButton(
+                              icon: const Icon(Icons.text_fields),
+                              onPressed: () async {
+                                await prefs.settings(
+                                  context,
+                                  () {},
+                                  epub: true,
+                                );
+                                if (mounted) {
+                                  original = false;
+                                  widget.db.prefer('epubStyle', '0');
+                                  open(resource, at: point);
+                                }
+                              },
+                            ),
+                        ],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Material(
+                child: index == null || !bars
+                    ? const SizedBox.shrink()
+                    : SafeArea(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            IconButton(
+                              onPressed: current > 0 ? () => step(-1) : null,
+                              icon: const Icon(Icons.chevron_left),
+                            ),
+                            TextButton.icon(
+                              onPressed: toc,
+                              icon: const Icon(Icons.list),
+                              label: Text(
+                                current < 0
+                                    ? '目录'
+                                    : '目录  ${current + 1} / ${index!.spine.length}',
+                              ),
+                            ),
+                            IconButton(
+                              onPressed:
+                                  current >= 0 &&
+                                      current + 1 < index!.spine.length
+                                  ? () => step(1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_right),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
           ],
         ),
       ),
-      bottomNavigationBar: index == null || !bars
-          ? null
-          : SafeArea(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  IconButton(
-                    onPressed: current > 0 ? () => step(-1) : null,
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  TextButton.icon(
-                    onPressed: toc,
-                    icon: const Icon(Icons.list),
-                    label: Text(
-                      current < 0
-                          ? '目录'
-                          : '目录  ${current + 1} / ${index!.spine.length}',
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: current >= 0 && current + 1 < index!.spine.length
-                        ? () => step(1)
-                        : null,
-                    icon: const Icon(Icons.chevron_right),
-                  ),
-                ],
-              ),
-            ),
     ),
   );
 }

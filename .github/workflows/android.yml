@@ -35,7 +35,7 @@ jobs:
           dart test/novel.dart
           flutter test --reporter expanded
       - name: Analyze Android app
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib test
       - name: Build ARM64 preview
         run: flutter build apk --release --target-platform android-arm64 --build-number "$GITHUB_RUN_NUMBER"
       - name: Sign and verify APK

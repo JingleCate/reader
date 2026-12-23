@@ -1,3 +1,5 @@
+import 'package:forui/forui.dart' as f;
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'library.dart';
 import 'shelf.dart';
 
+final themeMode = ValueNotifier(ThemeMode.system);
 void main() => runApp(const ReaderApp());
 
 class ReaderApp extends StatelessWidget {
@@ -15,10 +18,10 @@ class ReaderApp extends StatelessWidget {
   Widget build(BuildContext context) {
     ThemeData theme(Brightness mode) {
       final dark = mode == Brightness.dark;
-      final paper = dark ? const Color(0xff191e1d) : const Color(0xfffaf9f5);
+      final paper = dark ? const Color(0xff191e1d) : const Color(0xffffffff);
       return ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xff22685a),
+          seedColor: const Color(0xff13654f),
           brightness: mode,
         ).copyWith(surface: paper),
         scaffoldBackgroundColor: paper,
@@ -29,12 +32,24 @@ class ReaderApp extends StatelessWidget {
       );
     }
 
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: '栖页',
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
-      home: const Shelf(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeMode,
+      builder: (context, mode, _) => MaterialApp(
+        themeMode: mode,
+        localizationsDelegates: f.FLocalizations.localizationsDelegates,
+        supportedLocales: f.FLocalizations.supportedLocales,
+        builder: (context, child) => f.FTheme(
+          data: Theme.of(context).brightness == Brightness.dark
+              ? f.FTheme.neutral.dark.touch
+              : f.FTheme.neutral.light.touch,
+          child: child!,
+        ),
+        debugShowCheckedModeBanner: false,
+        title: '栖页',
+        theme: theme(Brightness.light),
+        darkTheme: theme(Brightness.dark),
+        home: const Shelf(),
+      ),
     );
   }
 }
@@ -60,6 +75,7 @@ class _ShelfState extends State<Shelf> {
       final root = await getApplicationSupportDirectory();
       final db = Library(Directory('${root.path}/library'));
       await db.load();
+      themeMode.value = ThemeMode.values.byName(db.pref("theme", "system"));
       if (mounted) {
         setState(() => library = db);
       } else {

@@ -183,6 +183,26 @@ class Library {
     'UPDATE books SET title=?,details=? WHERE id=?',
     [b.title, jsonEncode(b.details()), b.id],
   );
+  void saveFolders(Set<String> paths, Map<Book, String> changes) {
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      prefer('folders', jsonEncode(paths.toList()));
+      for (final e in changes.entries) {
+        _db.execute('UPDATE books SET details=? WHERE id=?', [
+          jsonEncode({...e.key.details(), 'group': e.value}),
+          e.key.id,
+        ]);
+      }
+      _db.execute('COMMIT');
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+    for (final e in changes.entries) {
+      e.key.group = e.value;
+    }
+  }
+
   void organize(Iterable<Book> selection, {String? group, bool hide = false}) {
     final rows = selection.toList();
     _db.execute('BEGIN IMMEDIATE');

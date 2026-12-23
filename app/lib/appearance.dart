@@ -94,7 +94,8 @@ class Appearance {
   }
 
   int tap(double x) {
-    if (zone == '仅手势' || (x >= .33 && x <= .67)) return 0;
+    if (x >= .33 && x <= .67) return 0;
+    if (zone == '仅手势') return 2;
     if (zone == '两侧前进') return 1;
     return (x < .33 ? -1 : 1) * (zone == '左进右退' ? -1 : 1);
   }
@@ -291,5 +292,214 @@ class Appearance {
       ),
     );
     save();
+  }
+
+  Future<void> panel(
+    BuildContext context,
+    String title,
+    VoidCallback preview, {
+    bool reading = false,
+  }) async {
+    final lightPanel = title == '纸张与亮度', typePanel = title == '字体与排版';
+    final advanced = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      barrierColor: reading ? Colors.transparent : null,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, rebuild) {
+          void apply(VoidCallback fn) {
+            rebuild(fn);
+            preview();
+          }
+
+          Widget step(
+            String label,
+            double value,
+            double low,
+            double high,
+            double inc,
+            ValueChanged<double> change,
+          ) {
+            void move(int d) => apply(
+              () => change(
+                double.parse(
+                  (value + inc * d).clamp(low, high).toStringAsFixed(2),
+                ),
+              ),
+            );
+            return Row(
+              children: [
+                Expanded(child: Text(label)),
+                IconButton(
+                  onPressed: value <= low ? null : () => move(-1),
+                  icon: const Icon(Icons.remove, size: 18),
+                ),
+                SizedBox(
+                  width: 64,
+                  child: Text(
+                    value % 1 == 0
+                        ? value.toInt().toString()
+                        : value.toString(),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                IconButton(
+                  onPressed: value >= high ? null : () => move(1),
+                  icon: const Icon(Icons.add, size: 18),
+                ),
+              ],
+            );
+          }
+
+          Widget chips(
+            List<String> choices,
+            String selected,
+            ValueChanged<String> change,
+          ) => Wrap(
+            spacing: 6,
+            children: [
+              for (final v in choices)
+                ChoiceChip(
+                  showCheckmark: false,
+                  label: Text(v.startsWith('本地') ? '本地字体' : v),
+                  selected: selected == v,
+                  onSelected: (_) => apply(() => change(v)),
+                ),
+            ],
+          );
+          return SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * .62,
+              ),
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 19,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('完成'),
+                      ),
+                    ],
+                  ),
+                  if (typePanel) ...[
+                    chips(
+                      [
+                        '系统',
+                        '宋体',
+                        '等宽',
+                        if (db.pref('localFace', '').isNotEmpty)
+                          db.pref('localFace', ''),
+                      ],
+                      font,
+                      (v) {
+                        font = v;
+                        loadFont().then((_) {
+                          if (ctx.mounted) preview();
+                        });
+                      },
+                    ),
+                    step('字号', size, 14, 32, 1, (v) => size = v),
+                    step('行距', line, 1.2, 2.6, .05, (v) => line = v),
+                    step('页边距', margin, 8, 40, 1, (v) => margin = v),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('更多排版设置'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.pop(ctx, true),
+                    ),
+                  ] else if (lightPanel) ...[
+                    Row(
+                      children: [
+                        const Icon(Icons.brightness_low_outlined),
+                        Expanded(
+                          child: Slider(
+                            value: light < 0 ? .5 : light,
+                            min: .03,
+                            onChanged: (v) => apply(() {
+                              light = v;
+                              if (reading) update();
+                            }),
+                          ),
+                        ),
+                        const Icon(Icons.brightness_high_outlined),
+                      ],
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('跟随系统亮度'),
+                      value: light < 0,
+                      onChanged: (v) => apply(() {
+                        light = v ? -1 : .5;
+                        if (reading) update();
+                      }),
+                    ),
+                    Row(
+                      children: [
+                        for (var i = 0; i < names.length; i++)
+                          Expanded(
+                            child: InkWell(
+                              onTap: () => apply(() => theme = i),
+                              child: Column(
+                                children: [
+                                  CircleAvatar(
+                                    backgroundColor: Color(papers[i]),
+                                    child: theme == i
+                                        ? Icon(Icons.check, color: ink)
+                                        : null,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    names[i],
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ] else ...[
+                    chips(modes, mode, (v) => mode = v),
+                    const SizedBox(height: 12),
+                    const Text('点击区域'),
+                    chips(
+                      ['左退右进', '两侧前进', '左进右退', '仅手势'],
+                      zone,
+                      (v) => zone = v,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('音量键翻页'),
+                      value: volume,
+                      onChanged: (v) => apply(() {
+                        volume = v;
+                        if (reading) update();
+                      }),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    save();
+    if (advanced == true && context.mounted) await settings(context, preview);
   }
 }
