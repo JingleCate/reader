@@ -89,9 +89,28 @@ jobs:
           trap 'rm -f "$ks"' EXIT
           printf '%s' "$STORE" | base64 -d > "$ks"
           "$tools" sign --ks-type PKCS12 --ks "$ks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out qiye-arm64.apk "$apk"
-          "$tools" verify --print-certs qiye-arm64.apk > certificate.txt
-          actual=$(awk '/Signer #1 certificate SHA-256 digest:/{print $NF}' certificate.txt)
-          test -n "$EXPECTED_CERT" && test "$actual" = "$EXPECTED_CERT" || { echo "::error::APK certificate mismatch"; exit 1; }
+          "$tools" verify --verbose --print-certs qiye-arm64.apk | tee certificate.txt
+          cat > "$RUNNER_TEMP/VerifySigner.java" <<'JAVA'
+          import com.android.apksig.ApkVerifier;
+          import java.io.File;
+          import java.security.MessageDigest;
+          import java.util.HexFormat;
+          class VerifySigner {
+            public static void main(String[] args) throws Exception {
+              var result = new ApkVerifier.Builder(new File(args[0])).build().verify();
+              if (!result.isVerified() || result.getSignerCertificates().size() != 1) {
+                throw new SecurityException("One verified signer required");
+              }
+              var certificate = result.getSignerCertificates().get(0).getEncoded();
+              var actual = MessageDigest.getInstance("SHA-256").digest(certificate);
+              System.out.println("Verified certificate SHA256 " + HexFormat.of().formatHex(actual));
+              if (!MessageDigest.isEqual(actual, HexFormat.of().parseHex(System.getenv("EXPECTED_CERT")))) {
+                throw new SecurityException("APK certificate mismatch");
+              }
+            }
+          }
+          JAVA
+          java -cp "$(dirname "$tools")/lib/apksigner.jar" "$RUNNER_TEMP/VerifySigner.java" qiye-arm64.apk
           sha256sum qiye-arm64.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
