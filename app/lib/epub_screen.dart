@@ -1,3 +1,6 @@
+import 'journal.dart';
+import 'package:html/parser.dart' as html;
+import 'glass.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -97,7 +100,7 @@ class _EpubState extends State<EpubScreen> {
       final css =
           '''
  img,svg{max-width:100%;height:auto}body{overflow-wrap:anywhere;}
- ${original ? '' : """body{margin:${prefs.margin}px;font:${prefs.size}px/${prefs.line} ${prefs.font.startsWith('本地') ? 'sans-serif' : prefs.family ?? 'sans-serif'};letter-spacing:${prefs.spacing}px;color:${rgb(prefs.ink)};background:${rgb(prefs.paper)}} a{color:${prefs.theme >= 3 ? '#9bcdbd' : '#246858'}}"""}
+ ${original ? '' : """body{margin:${prefs.vertical}px ${prefs.margin}px;font:${prefs.size}px/${prefs.line} ${prefs.font.startsWith('本地') ? 'sans-serif' : prefs.family ?? 'sans-serif'};font-weight:${prefs.bold ? 600 : 400};text-align:${prefs.justify ? 'justify' : 'start'};letter-spacing:${prefs.spacing}px;color:${rgb(prefs.ink)};background:${rgb(prefs.paper)}} p{text-indent:${prefs.indent ? 2 : 0}em;margin-block:${prefs.gap ? prefs.line : 0}em} a{color:${prefs.theme >= 3 ? '#9bcdbd' : '#246858'}}"""}
  ''';
       final content = await chapterHtml(path, resource, original, css);
       if (!mounted || epoch != token) return;
@@ -267,18 +270,103 @@ class _EpubState extends State<EpubScreen> {
                 ),
               ),
 
-            Align(
-              alignment: Alignment.topCenter,
-              child: SizedBox(
-                height: 56,
-                child: bars || failed || history.isNotEmpty
-                    ? AppBar(
-                        primary: false,
-                        title: Text(
-                          history.isEmpty ? widget.book.title : '返回原文',
-                          maxLines: 1,
-                        ),
+            if (bars || failed || history.isNotEmpty)
+              Align(
+                alignment: Alignment.topCenter,
+                child: Theme(
+                  data: paperTheme(prefs.theme >= 3),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          prefs.paper,
+                          prefs.paper,
+                          prefs.paper.withValues(alpha: 0),
+                        ],
+                        stops: const [0, .8, 1],
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+                      child: ReaderBar(
+                        platformView: true,
+                        title: history.isEmpty ? widget.book.title : '返回原文',
                         actions: [
+                          if (!loading && !failed)
+                            IconButton(
+                              tooltip: '书签与朗读',
+                              icon: const Icon(Icons.bookmarks_outlined),
+                              onPressed: () async {
+                                final first = current, book = index!;
+                                final here = [
+                                  Uri.encodeComponent(resource),
+                                  ...point,
+                                ].join('|');
+                                final title =
+                                    book.toc
+                                        .where(
+                                          (e) =>
+                                              e.href.split('#').first ==
+                                              resource,
+                                        )
+                                        .firstOrNull
+                                        ?.label ??
+                                    '第 ${first + 1} 节';
+                                await bookTools(
+                                  context,
+                                  widget.db,
+                                  widget.book,
+                                  here,
+                                  '$title · ${widget.book.progress}%',
+                                  (v) async {
+                                    history.clear();
+                                    await resume(v);
+                                  },
+                                  (part) async {
+                                    if (part == 0) {
+                                      final result = await web
+                                          .runJavaScriptReturningResult(
+                                            'JSON.stringify(Array.from(document.querySelectorAll("h1,h2,h3,h4,p,li,pre,blockquote")).filter(e=>e.getBoundingClientRect().bottom>0).map(e=>e.innerText).join(String.fromCharCode(10)))',
+                                          );
+                                      dynamic content = result;
+                                      for (
+                                        int n = 0;
+                                        n < 2 &&
+                                            content is String &&
+                                            content.startsWith('"');
+                                        n++
+                                      ) {
+                                        try {
+                                          content = jsonDecode(content);
+                                        } catch (_) {
+                                          break;
+                                        }
+                                      }
+                                      return content.toString();
+                                    }
+                                    if (first < 0 ||
+                                        first + part >= book.spine.length)
+                                      return null;
+                                    return archiveRead(
+                                      path,
+                                      (a) =>
+                                          html
+                                              .parse(
+                                                source(
+                                                  a,
+                                                  book.spine[first + part],
+                                                ),
+                                              )
+                                              .body
+                                              ?.text ??
+                                          '',
+                                    );
+                                  },
+                                );
+                              },
+                            ),
                           if (!loading && !failed)
                             IconButton(
                               tooltip: original ? '切换重排' : '切换原书样式',
@@ -313,45 +401,50 @@ class _EpubState extends State<EpubScreen> {
                               },
                             ),
                         ],
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            ),
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: Material(
-                child: index == null || !bars
-                    ? const SizedBox.shrink()
-                    : SafeArea(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            IconButton(
-                              onPressed: current > 0 ? () => step(-1) : null,
-                              icon: const Icon(Icons.chevron_left),
-                            ),
-                            TextButton.icon(
-                              onPressed: toc,
-                              icon: const Icon(Icons.list),
-                              label: Text(
-                                current < 0
-                                    ? '目录'
-                                    : '目录  ${current + 1} / ${index!.spine.length}',
-                              ),
-                            ),
-                            IconButton(
-                              onPressed:
-                                  current >= 0 &&
-                                      current + 1 < index!.spine.length
-                                  ? () => step(1)
-                                  : null,
-                              icon: const Icon(Icons.chevron_right),
-                            ),
-                          ],
-                        ),
                       ),
+                    ),
+                  ),
+                ),
               ),
-            ),
+            if (index != null && bars)
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Theme(
+                    data: paperTheme(prefs.theme >= 3),
+                    child: Frost(
+                      platformView: true,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          IconButton(
+                            onPressed: current > 0 ? () => step(-1) : null,
+                            icon: const Icon(Icons.chevron_left),
+                          ),
+                          TextButton.icon(
+                            onPressed: toc,
+                            icon: const Icon(Icons.list),
+                            label: Text(
+                              current < 0
+                                  ? '目录'
+                                  : '目录  ${current + 1} / ${index!.spine.length}',
+                            ),
+                          ),
+                          IconButton(
+                            onPressed:
+                                current >= 0 &&
+                                    current + 1 < index!.spine.length
+                                ? () => step(1)
+                                : null,
+                            icon: const Icon(Icons.chevron_right),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

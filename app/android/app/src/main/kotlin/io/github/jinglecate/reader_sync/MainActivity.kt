@@ -95,9 +95,85 @@ private var keys = false
         }
         return super.dispatchKeyEvent(event)
     }
+    private var documentResult: MethodChannel.Result? = null
+    private var documentFile: File? = null
+    private var voice: android.speech.tts.TextToSpeech? = null
+    private var speaking: MethodChannel.Result? = null
+    private var utterance = 0
+    private var initialized = false
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun finishSpeech(id: String?, ok: Boolean) {
+        if (id != utterance.toString()) return
+        val pending = speaking
+        speaking = null
+        pending?.success(ok)
+    }
+
+    private fun stopSpeech(){
+        voice?.stop()
+        finishSpeech(utterance.toString(), false)
+    }
+
+    private fun say(text:String, rate:Float, result:MethodChannel.Result) {
+        stopSpeech()
+        val id = (++utterance).toString()
+        speaking = result
+        fun speakNow() {
+            val engine = voice ?: return finishSpeech(id,false)
+            if (id != utterance.toString() || speaking == null) return
+            try {
+                val offline = engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && !it.features.orEmpty().contains("notInstalled") }
+                val local = offline.firstOrNull { it.locale.language == "zh" }
+                    ?: offline.firstOrNull { it.locale.language == java.util.Locale.getDefault().language }
+                if (local == null || engine.setVoice(local) < 0) {
+                    finishSpeech(id,false)
+                    return
+                }
+                engine.setSpeechRate(rate)
+                engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(key:String?) {}
+                    override fun onDone(key:String?) { ui.post { finishSpeech(key,true) } }
+                    @Deprecated("Android TTS callback")
+                    override fun onError(key:String?) { ui.post { finishSpeech(key,false) } }
+                })
+                if (engine.speak(text,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,id)<0) finishSpeech(id,false)
+            } catch (_:Exception) { finishSpeech(id,false) }
+        }
+        if (initialized) { speakNow(); return }
+        voice?.shutdown()
+        voice = android.speech.tts.TextToSpeech(applicationContext) { status ->
+            ui.post {
+                if (id == utterance.toString()) {
+                    initialized = status == android.speech.tts.TextToSpeech.SUCCESS
+                    if (initialized) speakNow() else finishSpeech(id,false)
+                }
+            }
+        }
+    }
+
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
 val apk = File(cacheDir, "updates/qiye.apk")
+        MethodChannel(engine.dartExecutor.binaryMessenger, "qiye/local").setMethodCallHandler { call,result ->
+            when(call.method) {
+                "speak" -> say(call.argument<String>("text")!!,call.argument<Double>("rate")!!.toFloat(),result)
+                "stop" -> {stopSpeech();result.success(null)}
+                "export","import" -> {
+                    if(documentResult!=null) {result.error("busy","文件选择中",null);return@setMethodCallHandler}
+                    val exporting=call.method=="export"
+                    val intent=Intent(if(exporting)Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                    intent.type=if(exporting)"application/octet-stream" else "*/*"
+                    if(exporting)intent.putExtra(Intent.EXTRA_TITLE,"栖页-"+System.currentTimeMillis()+".qiye")
+                    documentFile=File(call.arguments as String)
+                    documentResult=result
+                    try{startActivityForResult(intent,if(exporting)730 else 731)}
+                    catch(e:Exception){documentResult=null;documentFile=null;result.error("picker",e.message,null)}
+                }
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(engine.dartExecutor.binaryMessenger, "qiye/update").setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -195,6 +271,23 @@ val apk = File(cacheDir, "updates/qiye.apk")
         }
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        if(requestCode==730 || requestCode==731){
+            val result=documentResult ?: return
+            documentResult=null
+            val file=documentFile!!
+            documentFile=null
+            val uri=data?.data
+            if(resultCode!=Activity.RESULT_OK || uri==null){result.success(false);return}
+            background(result) {
+                if(requestCode==730){
+                    requireNotNull(contentResolver.openOutputStream(uri,"wt")).use { out -> file.inputStream().use { it.copyTo(out) } }
+                } else {
+                    requireNotNull(contentResolver.openInputStream(uri)).use { input -> file.outputStream().use { input.copyTo(it) } }
+                }
+                true
+            }
+            return
+        }
         if(requestCode!=721){super.onActivityResult(requestCode,resultCode,data);return}
         val result=picker ?: return
         picker=null
@@ -225,5 +318,5 @@ val apk = File(cacheDir, "updates/qiye.apk")
             rows
         }
     }
-    override fun onDestroy(){worker.shutdown();super.onDestroy()}
+    override fun onDestroy(){stopSpeech();voice?.shutdown();voice=null;worker.shutdown();super.onDestroy()}
 }

@@ -1,3 +1,8 @@
+import 'journal.dart';
+import 'typeset.dart';
+import 'glass.dart';
+import 'chapter_drawer.dart';
+
 import 'package:forui/forui.dart' as f;
 
 import 'dart:io';
@@ -60,6 +65,18 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   Size? screen;
   int generation = 0;
   final cache = <int, String>{};
+  final typeset = <int, DisplayText>{};
+  late bool clean = widget.db.pref('cleanup', '智能清理') == '智能清理';
+  DisplayText display(int i) => typeset.putIfAbsent(
+    i,
+    () => DisplayText(
+      cache[i]!,
+      clean: clean,
+      indent: prefs.indent,
+      gap: prefs.gap,
+    ),
+  );
+  void trimLayouts() => typeset.removeWhere((i, _) => !cache.containsKey(i));
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -83,6 +100,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     prefetchRun++;
     measured.clear();
     cache.clear();
+    typeset.clear();
     try {
       if (txt) {
         final b = widget.book;
@@ -108,6 +126,29 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
             ))
           : await compute(indexEpub, path);
       if (!mounted || generation != g) return;
+      if (txt && clean && toc.first.title == '开篇') {
+        final first = DisplayText(
+          await readText(normalized, toc.first),
+          clean: true,
+          indent: false,
+          gap: false,
+        ).text.trim();
+        if (!mounted || generation != g) return;
+        if (first.isEmpty && toc.length > 1) toc.removeAt(0);
+        if (first.isNotEmpty) {
+          final b = widget.book;
+          final author = RegExp(
+            r'^作者[：:] *([^\r\n]{1,48})',
+            multiLine: true,
+          ).firstMatch(first)?.group(1)?.trim();
+          final intro = RegExp(
+            r'(?:内容简介|作品简介)[：:]?\s*([\s\S]{1,1000})',
+          ).firstMatch(first)?.group(1)?.trim();
+          if (b.author.isEmpty && author != null) b.author = author;
+          if (b.description.isEmpty && intro != null) b.description = intro;
+          if (author != null || intro != null) widget.db.edit(b);
+        }
+      }
       sections = toc;
       final anchor = widget.book.anchor;
       if (txt && anchor.startsWith('utf8:')) {
@@ -356,7 +397,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         if (render != null && box != null) {
           final pos = byte == null
               ? null
-              : offsetAt(body!, byte - sections[current].start);
+              : display(current).position(byte - sections[current].start);
           final line = pos == null
               ? (render.size.height - scroll.position.viewportDimension).clamp(
                       0.0,
@@ -370,7 +411,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
               scroll.offset +
               render.localToGlobal(Offset.zero, ancestor: box).dy +
               line -
-              16;
+              prefs.vertical;
           scroll.jumpTo(
             offset
                 .clamp(
@@ -400,6 +441,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       error = null;
       cache[i] = text;
       cache.removeWhere((n, _) => (i - n).abs() > 3);
+      trimLayouts();
       measured.removeWhere((n, _) => !cache.containsKey(n));
       keys.clear();
       setState(() => body = text);
@@ -429,11 +471,12 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       final r = paragraphAt(i);
       if (r == null) continue;
       final y = r.localToGlobal(Offset.zero, ancestor: box).dy;
-      if (!y.isFinite || y + r.size.height <= 16 || y >= best) continue;
+      if (!y.isFinite || y + r.size.height <= prefs.vertical || y >= best)
+        continue;
       best = y;
       index = i;
       paragraph = r;
-      local = 16 - y;
+      local = prefs.vertical - y;
     }
     if (index == null || paragraph == null) return;
     final i = index;
@@ -444,7 +487,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           Offset(0, local.clamp(0.0, paragraph.size.height).toDouble() + 1),
         )
         .offset;
-    final byte = sections[i].start + bytesAt(data, at);
+    final byte = sections[i].start + display(i).byte(at);
     final b = widget.book;
     final end =
         i == sections.length - 1 && pos.extentAfter < 1 && pos.extentBefore > 0;
@@ -487,11 +530,12 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           revision++;
           keys.clear();
           cache.removeWhere((n, _) => (current - n).abs() > 3);
+          trimLayouts();
         });
         final id = revision;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || revision != id || prefs.paged) return;
-          if (scroll.hasClients) scroll.jumpTo(16 - y);
+          if (scroll.hasClients) scroll.jumpTo(prefs.vertical - y);
           restoring = false;
         });
       }
@@ -508,9 +552,15 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     }
     Widget chapter(int i) => Padding(
       key: ValueKey(i),
-      padding: EdgeInsets.fromLTRB(prefs.margin, 16, prefs.margin, 8),
+      padding: EdgeInsets.fromLTRB(
+        prefs.margin,
+        prefs.vertical,
+        prefs.margin,
+        8,
+      ),
       child: Text(
-        cache[i]!,
+        display(i).text,
+        textAlign: prefs.alignment,
         key: keys.putIfAbsent(i, () => GlobalKey()),
         style: style,
       ),
@@ -561,8 +611,9 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       await widget.db.mark(widget.book, value);
     } catch (_) {
       if (mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('保存阅读进度失败')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('保存阅读进度失败')));
     }
   }
 
@@ -591,7 +642,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   Timer? auto;
 
   void locate() {
-    final at = sections[current].start + bytesAt(body!, pages[page]);
+    final at = sections[current].start + display(current).byte(pages[page]);
     visibleByte = at;
     widget.book.progress =
         current == sections.length - 1 && page == pages.length - 1
@@ -653,6 +704,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         layout = null;
+        typeset.clear();
+        measured.clear();
         startByte = saved;
         if (!prefs.paged && origin != current) {
           origin = current;
@@ -665,6 +718,37 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         prefetch(current);
       }
     }, reading: true);
+  }
+
+  Future<void> tools() async {
+    auto?.cancel();
+    if (!prefs.paged) record();
+    final i = current, pos = visibleByte ?? sections[i].start;
+    final pageText = display(i);
+    final start = pageText.position(pos - sections[i].start);
+    final snippet = pageText.text.substring(start).trimLeft().split('\n').first;
+    await bookTools(
+      context,
+      widget.db,
+      widget.book,
+      'utf8:$pos',
+      '${sections[i].title} · ${widget.book.progress}%\n${String.fromCharCodes(snippet.runes.take(24))}',
+      (anchor) async {
+        final byte = int.parse(anchor.substring(5));
+        await showSection(chapterAt(sections, byte), 0, byte);
+      },
+      (part) async {
+        if (i + part >= sections.length) return null;
+        if (part == 0) return pageText.text.substring(start);
+        return DisplayText(
+          await readText(normalized, sections[i + part]),
+          clean: clean,
+          indent: false,
+          gap: false,
+        ).text;
+      },
+      options: options,
+    );
   }
 
   void autoTurn() {
@@ -690,6 +774,11 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         style.fontSize,
         style.height,
         style.letterSpacing,
+        style.fontWeight,
+        prefs.indent,
+        prefs.gap,
+        prefs.justify,
+        prefs.vertical,
         scale,
       );
       if (metrics != sizes) {
@@ -698,7 +787,14 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       }
       List<int> starts(int i) => measured.putIfAbsent(
         i,
-        () => paginate(cache[i]!, style, width, box.maxHeight - 32, scale),
+        () => paginate(
+          display(i).text,
+          style,
+          width,
+          box.maxHeight - 2 * prefs.vertical,
+          scale,
+          align: prefs.alignment,
+        ),
       );
       final key = (revision, sizes);
       if (layout != key) {
@@ -706,8 +802,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         pages = starts(current);
         final at = startByte ?? visibleByte;
         final offset = at == null
-            ? (body!.length * startRatio).round()
-            : offsetAt(body!, at - sections[current].start);
+            ? (display(current).text.length * startRatio).round()
+            : display(current).position(at - sections[current].start);
         page = pages
             .lastIndexWhere((p) => p <= offset)
             .clamp(0, pages.length - 1)
@@ -728,14 +824,14 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           p = delta > 0 ? 0 : starts(i).length - 1;
         }
         final offsets = starts(i);
-        final data = cache[i]!;
+        final data = display(i).text;
         return RepaintBoundary(
           key: ValueKey((i, p, sizes)),
           child: Container(
             color: prefs.paper,
             padding: EdgeInsets.symmetric(
               horizontal: prefs.margin,
-              vertical: 16,
+              vertical: prefs.vertical,
             ),
             alignment: Alignment.topLeft,
             child: Text(
@@ -744,6 +840,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                 p + 1 < offsets.length ? offsets[p + 1] : null,
               ),
               style: style,
+              textAlign: prefs.alignment,
               overflow: TextOverflow.clip,
             ),
           ),
@@ -777,113 +874,23 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   }
 
   Future<void> contents() async {
-    final controller = ScrollController(
-      initialScrollOffset: current > 2 ? (current - 2) * 60.0 : 0,
-    );
-    String q = '';
-    bool reverse = false;
-    final index = await showModalBottomSheet<int>(
+    final index = await showGeneralDialog<int>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, refresh) {
-          final ids = [
-            for (int i = 0; i < sections.length; i++)
-              if ((sections[i].resource + sections[i].title).contains(q)) i,
-          ];
-          if (reverse) ids.sort((a, b) => b.compareTo(a));
-          return SafeArea(
-            child: SizedBox(
-              height: MediaQuery.sizeOf(ctx).height * .74,
-              child: Column(
-                children: [
-                  ListTile(
-                    title: const Text(
-                      '目录',
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    subtitle: Text(widget.book.title),
-                    trailing: TextButton(
-                      onPressed: () {
-                        refresh(() => reverse = !reverse);
-                        controller.jumpTo(0);
-                      },
-                      child: Text(reverse ? '正序' : '倒序'),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    child: TextField(
-                      decoration: const InputDecoration(
-                        hintText: '搜索章节',
-                        prefixIcon: Icon(Icons.search),
-                      ),
-                      onChanged: (v) {
-                        refresh(() => q = v.trim());
-                        controller.jumpTo(0);
-                      },
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView.builder(
-                      controller: controller,
-                      itemCount: ids.length,
-                      itemExtent: 60,
-                      itemBuilder: (_, k) {
-                        final i = ids[k], s = sections[i];
-                        return ListTile(
-                          selected: i == current,
-                          selectedTileColor: Theme.of(ctx)
-                              .colorScheme
-                              .primaryContainer,
-                          title: Text(
-                            s.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: s.resource.isEmpty
-                              ? null
-                              : Text(
-                                  s.resource,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                          dense: true,
-                          onTap: () => Navigator.pop(ctx, i),
-                        );
-                      },
-                    ),
-                  ),
-                  TextButton.icon(
-                    icon: const Icon(Icons.my_location),
-                    label: const Text('当前章节'),
-                    onPressed: () {
-                      refresh(() => q = '');
-                      FocusScope.of(ctx).unfocus();
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (controller.hasClients)
-                          controller.jumpTo(
-                            ((reverse
-                                            ? sections.length - current - 1
-                                            : current) *
-                                        60.0 -
-                                    100)
-                                .clamp(0.0, controller.position.maxScrollExtent)
-                                .toDouble(),
-                          );
-                      });
-                    },
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+      barrierDismissible: true,
+      barrierLabel: '关闭目录',
+      barrierColor: Colors.black26,
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 240),
+      pageBuilder: (_, __, ___) => Theme(
+        data: paperTheme(prefs.theme >= 3),
+        child: ChapterDrawer(widget.book.title, sections, current),
+      ),
+      transitionBuilder: (_, animation, __, child) => SlideTransition(
+        position: Tween(begin: const Offset(-1, 0), end: Offset.zero).animate(
+          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+        ),
+        child: child,
       ),
     );
     if (index != null && mounted) showSection(index);
@@ -891,7 +898,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
 
   Widget menu(BuildContext ctx) {
     final night = prefs.theme >= 3;
-    final bg = night ? const Color(0xff252c2a) : Colors.white;
+
     final fg = night ? const Color(0xffccd2cc) : const Color(0xff192724);
     void hide() => setState(() => controls = false);
     Widget tool(String label, IconData icon, VoidCallback action) => Expanded(
@@ -914,171 +921,193 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       ),
     );
     return Theme(
-      data: ThemeData(
-        brightness: night ? Brightness.dark : Brightness.light,
-        colorSchemeSeed: const Color(0xff13654f),
-      ),
+      data: paperTheme(night),
       child: IconTheme(
         data: IconThemeData(color: fg),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Material(
-              color: bg,
-              elevation: 1,
-              child: Row(
-                children: [
-                  BackButton(onPressed: () => Navigator.pop(ctx)),
-                  Expanded(
-                    child: Text(
-                      widget.book.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: fg,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      prefs.paper,
+                      prefs.paper,
+                      prefs.paper.withValues(alpha: 0),
+                    ],
+                    stops: const [0, .79, 1],
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: ReaderBar(
+                    title: widget.book.title,
+                    onBack: () => Navigator.pop(ctx),
+                    actions: [
+                      IconButton(
+                        tooltip: '全文搜索',
+                        onPressed: () {
+                          hide();
+                          search();
+                        },
+                        icon: const Icon(f.FLucideIcons.search),
                       ),
-                    ),
+                      IconButton(
+                        tooltip: '自动翻页',
+                        onPressed: () => autoTurn(),
+                        icon: Icon(
+                          auto?.isActive == true
+                              ? f.FLucideIcons.pause
+                              : f.FLucideIcons.play,
+                          size: 19,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '书签、朗读与分章',
+                        onPressed: () {
+                          hide();
+                          tools();
+                        },
+                        icon: const Icon(f.FLucideIcons.ellipsis),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    tooltip: '全文搜索',
-                    onPressed: () {
-                      hide();
-                      search();
-                    },
-                    icon: const Icon(f.FLucideIcons.search),
-                  ),
-                  IconButton(
-                    tooltip: '自动翻页',
-                    onPressed: () => autoTurn(),
-                    icon: Icon(
-                      auto?.isActive == true
-                          ? f.FLucideIcons.pause
-                          : f.FLucideIcons.play,
-                      size: 19,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: '编码与分章',
-                    onPressed: () {
-                      hide();
-                      options();
-                    },
-                    icon: const Icon(f.FLucideIcons.slidersHorizontal),
-                  ),
-                ],
+                ),
               ),
-            ),
-            Flexible(
-              child: Align(
-                alignment: Alignment.bottomCenter,
-                child: Material(
-                  color: bg,
-                  elevation: 8,
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(22),
-                  ),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(9, 18, 9, 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 13),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  sections[current].title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
+              Flexible(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 540),
+                    child: Frost(
+                      radius: 30,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(9, 18, 9, 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 13,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      sections[current].title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
                                   ),
+                                  Text(
+                                    '${widget.book.progress}%',
+                                    style: TextStyle(
+                                      color: night
+                                          ? const Color(0xff96dbbc)
+                                          : const Color(0xff13654f),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                IconButton(
+                                  onPressed: current > 0
+                                      ? () => showSection(current - 1)
+                                      : null,
+                                  tooltip: '上一章',
+                                  icon: const Icon(Icons.chevron_left),
                                 ),
-                              ),
-                              Text(
-                                '第 ' +
-                                    (current + 1).toString() +
-                                    ' / ' +
-                                    sections.length.toString() +
-                                    ' 章',
-                              ),
-                            ],
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            IconButton(
-                              onPressed: current > 0
-                                  ? () => showSection(current - 1)
-                                  : null,
-                              tooltip: '上一章',
-                              icon: const Icon(Icons.chevron_left),
+                                Expanded(
+                                  child: BookSlider(widget.book.progress, (
+                                    percent,
+                                  ) {
+                                    final target =
+                                        (sections.last.end * percent / 100)
+                                            .round();
+                                    final i = chapterAt(sections, target);
+                                    showSection(
+                                      i,
+                                      0,
+                                      target
+                                          .clamp(
+                                            sections[i].start,
+                                            sections[i].end,
+                                          )
+                                          .toInt(),
+                                    );
+                                  }),
+                                ),
+                                IconButton(
+                                  onPressed: current + 1 < sections.length
+                                      ? () => showSection(current + 1)
+                                      : null,
+                                  tooltip: '下一章',
+                                  icon: const Icon(Icons.chevron_right),
+                                ),
+                              ],
                             ),
-                            Expanded(
-                              child: ChapterSlider(
-                                current,
-                                sections.length,
-                                showSection,
-                              ),
-                            ),
-                            IconButton(
-                              onPressed: current + 1 < sections.length
-                                  ? () => showSection(current + 1)
-                                  : null,
-                              tooltip: '下一章',
-                              icon: const Icon(Icons.chevron_right),
+                            const Divider(height: 1),
+                            Row(
+                              children: [
+                                tool('目录', f.FLucideIcons.list, contents),
+                                tool(
+                                  '亮度',
+                                  f.FLucideIcons.sun,
+                                  () => customize('纸张与亮度'),
+                                ),
+                                tool(
+                                  '排版',
+                                  f.FLucideIcons.type,
+                                  () => customize('字体与排版'),
+                                ),
+                                tool(
+                                  '翻页',
+                                  f.FLucideIcons.bookOpen,
+                                  () => customize('翻页与手势'),
+                                ),
+                                tool(
+                                  night ? '日间' : '夜间',
+                                  night
+                                      ? f.FLucideIcons.sun
+                                      : f.FLucideIcons.moon,
+                                  () {
+                                    if (!night)
+                                      widget.db.prefer(
+                                        'day',
+                                        prefs.theme.toString(),
+                                      );
+                                    setState(
+                                      () => prefs.theme = night
+                                          ? int.parse(
+                                              widget.db.pref('day', '0'),
+                                            )
+                                          : 3,
+                                    );
+                                    prefs.save();
+                                  },
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                        const Divider(height: 1),
-                        Row(
-                          children: [
-                            tool('目录', f.FLucideIcons.list, contents),
-                            tool(
-                              '亮度',
-                              f.FLucideIcons.sun,
-                              () => customize('纸张与亮度'),
-                            ),
-                            tool(
-                              '排版',
-                              f.FLucideIcons.type,
-                              () => customize('字体与排版'),
-                            ),
-                            tool(
-                              '翻页',
-                              f.FLucideIcons.bookOpen,
-                              () => customize('翻页与手势'),
-                            ),
-                            tool(
-                              night ? '日间' : '夜间',
-                              night ? f.FLucideIcons.sun : f.FLucideIcons.moon,
-                              () {
-                                if (!night)
-                                  widget.db.prefer(
-                                    'day',
-                                    prefs.theme.toString(),
-                                  );
-                                setState(
-                                  () => prefs.theme = night
-                                      ? int.parse(widget.db.pref('day', '0'))
-                                      : 3,
-                                );
-                                prefs.save();
-                              },
-                            ),
-                          ],
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1128,53 +1157,61 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                   menu(context),
                   Column(
                     children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                widget.book.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: label,
-                              ),
+                      if (prefs.header)
+                        Opacity(
+                          opacity: controls ? 0 : 1,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    widget.book.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: label,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    sections[current].title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.end,
+                                    style: label,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                sections[current].title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.end,
-                                style: label,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
                       Expanded(child: LayoutBuilder(builder: textView)),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              prefs.paged
-                                  ? '本章 ' +
-                                        (page + 1).toString() +
-                                        ' / ' +
-                                        pages.length.toString()
-                                  : '第 ' + (current + 1).toString() + ' 章',
-                              style: label,
+                      if (prefs.footer)
+                        Opacity(
+                          opacity: controls ? 0 : 1,
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  prefs.paged
+                                      ? '本章 ' +
+                                            (page + 1).toString() +
+                                            ' / ' +
+                                            pages.length.toString()
+                                      : '第 ' + (current + 1).toString() + ' 章',
+                                  style: label,
+                                ),
+                                Text(
+                                  '全书 ' + widget.book.progress.toString() + '%',
+                                  style: label,
+                                ),
+                              ],
                             ),
-                            Text(
-                              '全书 ' + widget.book.progress.toString() + '%',
-                              style: label,
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -1186,26 +1223,25 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   }
 }
 
-class ChapterSlider extends StatefulWidget {
-  final int current, count;
-  final ValueChanged<int> jump;
-  const ChapterSlider(this.current, this.count, this.jump, {super.key});
+class BookSlider extends StatefulWidget {
+  const BookSlider(this.progress, this.jump, {super.key});
+  final int progress;
+  final ValueChanged<double> jump;
   @override
-  State<ChapterSlider> createState() => _ChapterSliderState();
+  State<BookSlider> createState() => _BookSliderState();
 }
 
-class _ChapterSliderState extends State<ChapterSlider> {
-  double? value;
+class _BookSliderState extends State<BookSlider> {
+  double? drag;
   @override
   Widget build(BuildContext context) => Slider(
-    value: value ?? widget.current.toDouble(),
-    max: widget.count > 1 ? widget.count - 1.0 : 1.0,
-    divisions: widget.count > 1 ? widget.count - 1 : 1,
-    label: ((value?.round() ?? widget.current) + 1).toString(),
-    onChanged: widget.count < 2 ? null : (v) => setState(() => value = v),
+    value: drag ?? widget.progress.clamp(0, 100).toDouble(),
+    max: 100,
+    semanticFormatterCallback: (v) => '${v.round()}%',
+    onChanged: (v) => setState(() => drag = v),
     onChangeEnd: (v) {
-      setState(() => value = null);
-      widget.jump(v.round());
+      setState(() => drag = null);
+      widget.jump(v);
     },
   );
 }

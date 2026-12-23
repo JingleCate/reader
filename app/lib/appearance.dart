@@ -1,3 +1,5 @@
+import 'glass.dart';
+
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -27,6 +29,14 @@ class Appearance {
       margin = number('margin', 20),
       light = number('brightness', -1);
   late String font = db.pref('face', '系统');
+  late bool indent = db.pref('indent', '0') == '1',
+      gap = db.pref('gap', '0') == '1',
+      bold = db.pref('bold', '0') == '1',
+      justify = db.pref('justify', '0') == '1',
+      header = db.pref('header', '1') == '1',
+      footer = db.pref('footer', '1') == '1';
+  late double vertical = number('vertical', 16);
+  TextAlign get alignment => justify ? TextAlign.justify : TextAlign.start;
   late bool volume = db.pref('volume', '0') == '1';
   late String zone = db.pref('zone', '左退右进');
   double number(String key, double value) =>
@@ -44,6 +54,7 @@ class Appearance {
       : font;
   TextStyle get style => TextStyle(
     fontFamily: family,
+    fontWeight: bold ? FontWeight.w600 : FontWeight.normal,
     fontSize: size,
     height: line,
     letterSpacing: spacing,
@@ -63,6 +74,13 @@ class Appearance {
 
   void save() {
     final settings = {
+      'indent': indent ? 1 : 0,
+      'gap': gap ? 1 : 0,
+      'bold': bold ? 1 : 0,
+      'justify': justify ? 1 : 0,
+      'vertical': vertical,
+      'header': header ? 1 : 0,
+      'footer': footer ? 1 : 0,
       'size': size,
       'line': line,
       'spacing': spacing,
@@ -221,10 +239,70 @@ class Appearance {
                     child: const Text('跟随系统亮度'),
                   ),
                 ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final p in [
+                      ('紧凑', 17.0, 1.5, 14.0),
+                      ('舒展', 20.0, 1.85, 22.0),
+                      ('大字', 25.0, 1.8, 18.0),
+                    ])
+                      ActionChip(
+                        label: Text(p.$1),
+                        onPressed: () => apply(() {
+                          size = p.$2;
+                          line = p.$3;
+                          margin = p.$4;
+                        }),
+                      ),
+                    TextButton(
+                      onPressed: () => apply(() {
+                        size = 19;
+                        line = 1.8;
+                        margin = 20;
+                        vertical = 16;
+                        spacing = .5;
+                        indent = gap = bold = justify = false;
+                        header = footer = true;
+                        font = '系统';
+                      }),
+                      child: const Text('重置排版'),
+                    ),
+                  ],
+                ),
+                Card(
+                  elevation: 0,
+                  color: paper,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(
+                      (indent ? '　　' : '') + '天色渐暗，水面浮起一层薄雾。岸边的灯火一盏接一盏亮了起来。',
+                      style: style,
+                      textAlign: alignment,
+                    ),
+                  ),
+                ),
                 range('字号', size, 14, 32, 18, (v) => size = v),
                 range('行距', line, 1.2, 2.6, 14, (v) => line = v),
                 range('字距', spacing, 0, 3, 12, (v) => spacing = v),
                 range('页边距', margin, 8, 40, 16, (v) => margin = v),
+                range('上下留白', vertical, 4, 36, 16, (v) => vertical = v),
+                for (final item in <(String, bool, ValueChanged<bool>)>[
+                  ('首行缩进两字', indent, (v) => indent = v),
+                  ('段间空一行', gap, (v) => gap = v),
+                  ('加粗正文', bold, (v) => bold = v),
+                  ('两端对齐', justify, (v) => justify = v),
+                  if (!epub) ...[
+                    ('显示页眉', header, (v) => header = v),
+                    ('显示页脚', footer, (v) => footer = v),
+                  ],
+                ])
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(item.$1),
+                    value: item.$2,
+                    onChanged: (v) => apply(() => item.$3(v)),
+                  ),
                 options(
                   '字体',
                   [
@@ -303,7 +381,9 @@ class Appearance {
     final lightPanel = title == '纸张与亮度', typePanel = title == '字体与排版';
     final advanced = await showModalBottomSheet<bool>(
       context: context,
-      showDragHandle: true,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       useSafeArea: true,
       isScrollControlled: true,
       barrierColor: reading ? Colors.transparent : null,
@@ -332,22 +412,33 @@ class Appearance {
             return Row(
               children: [
                 Expanded(child: Text(label)),
-                IconButton(
-                  onPressed: value <= low ? null : () => move(-1),
-                  icon: const Icon(Icons.remove, size: 18),
-                ),
-                SizedBox(
-                  width: 64,
-                  child: Text(
-                    value % 1 == 0
-                        ? value.toInt().toString()
-                        : value.toString(),
-                    textAlign: TextAlign.center,
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(26),
+                    color: const Color(0x19838f89),
                   ),
-                ),
-                IconButton(
-                  onPressed: value >= high ? null : () => move(1),
-                  icon: const Icon(Icons.add, size: 18),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        onPressed: value <= low ? null : () => move(-1),
+                        icon: const Icon(Icons.remove, size: 18),
+                      ),
+                      SizedBox(
+                        width: 64,
+                        child: Text(
+                          value % 1 == 0
+                              ? value.toInt().toString()
+                              : value.toString(),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: value >= high ? null : () => move(1),
+                        icon: const Icon(Icons.add, size: 18),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             );
@@ -357,142 +448,164 @@ class Appearance {
             List<String> choices,
             String selected,
             ValueChanged<String> change,
-          ) => Wrap(
-            spacing: 6,
-            children: [
-              for (final v in choices)
-                ChoiceChip(
-                  showCheckmark: false,
-                  label: Text(v.startsWith('本地') ? '本地字体' : v),
-                  selected: selected == v,
-                  onSelected: (_) => apply(() => change(v)),
-                ),
-            ],
-          );
-          return SafeArea(
-            top: false,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(ctx).height * .62,
-              ),
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          title,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 19,
-                          ),
-                        ),
+          ) =>
+              choices.length <= 3 &&
+                  MediaQuery.textScalerOf(ctx).scale(14) <= 18 &&
+                  choices.contains(selected)
+              ? GlassTabs(
+                  choices,
+                  choices.indexOf(selected),
+                  (i) => apply(() => change(choices[i])),
+                )
+              : Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final v in choices)
+                      ChoiceChip(
+                        showCheckmark: false,
+                        label: Text(v.startsWith('本地') ? '本地字体' : v),
+                        selected: selected == v,
+                        onSelected: (_) => apply(() => change(v)),
                       ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('完成'),
-                      ),
-                    ],
+                  ],
+                );
+          return Theme(
+            data: paperTheme(
+              reading
+                  ? theme >= 3
+                  : Theme.of(ctx).brightness == Brightness.dark,
+            ),
+            child: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: Frost(
+                radius: 30,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(ctx).height * .62,
                   ),
-                  if (typePanel) ...[
-                    chips(
-                      [
-                        '系统',
-                        '宋体',
-                        '等宽',
-                        if (db.pref('localFace', '').isNotEmpty)
-                          db.pref('localFace', ''),
-                      ],
-                      font,
-                      (v) {
-                        font = v;
-                        loadFont().then((_) {
-                          if (ctx.mounted) preview();
-                        });
-                      },
-                    ),
-                    step('字号', size, 14, 32, 1, (v) => size = v),
-                    step('行距', line, 1.2, 2.6, .05, (v) => line = v),
-                    step('页边距', margin, 8, 40, 1, (v) => margin = v),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('更多排版设置'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.pop(ctx, true),
-                    ),
-                  ] else if (lightPanel) ...[
-                    Row(
-                      children: [
-                        const Icon(Icons.brightness_low_outlined),
-                        Expanded(
-                          child: Slider(
-                            value: light < 0 ? .5 : light,
-                            min: .03,
-                            onChanged: (v) => apply(() {
-                              light = v;
-                              if (reading) update();
-                            }),
-                          ),
-                        ),
-                        const Icon(Icons.brightness_high_outlined),
-                      ],
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('跟随系统亮度'),
-                      value: light < 0,
-                      onChanged: (v) => apply(() {
-                        light = v ? -1 : .5;
-                        if (reading) update();
-                      }),
-                    ),
-                    Row(
-                      children: [
-                        for (var i = 0; i < names.length; i++)
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(20, 9, 20, 16),
+                    children: [
+                      Row(
+                        children: [
                           Expanded(
-                            child: InkWell(
-                              onTap: () => apply(() => theme = i),
-                              child: Column(
-                                children: [
-                                  CircleAvatar(
-                                    backgroundColor: Color(papers[i]),
-                                    child: theme == i
-                                        ? Icon(Icons.check, color: ink)
-                                        : null,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    names[i],
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ],
+                            child: Text(
+                              title,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 19,
                               ),
                             ),
                           ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('完成'),
+                          ),
+                        ],
+                      ),
+                      if (typePanel) ...[
+                        chips(
+                          [
+                            '系统',
+                            '宋体',
+                            '等宽',
+                            if (db.pref('localFace', '').isNotEmpty)
+                              db.pref('localFace', ''),
+                          ],
+                          font,
+                          (v) {
+                            font = v;
+                            loadFont().then((_) {
+                              if (ctx.mounted) preview();
+                            });
+                          },
+                        ),
+                        step('字号', size, 14, 32, 1, (v) => size = v),
+                        step('行距', line, 1.2, 2.6, .05, (v) => line = v),
+                        step('页边距', margin, 8, 40, 1, (v) => margin = v),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('更多排版设置'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.pop(ctx, true),
+                        ),
+                      ] else if (lightPanel) ...[
+                        Row(
+                          children: [
+                            const Icon(Icons.brightness_low_outlined),
+                            Expanded(
+                              child: Slider(
+                                value: light < 0 ? .5 : light,
+                                min: .03,
+                                onChanged: light < 0
+                                    ? null
+                                    : (v) => apply(() {
+                                        light = v;
+                                        if (reading) update();
+                                      }),
+                              ),
+                            ),
+                            const Icon(Icons.brightness_high_outlined),
+                          ],
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('跟随系统亮度'),
+                          value: light < 0,
+                          onChanged: (v) => apply(() {
+                            light = v ? -1 : .5;
+                            if (reading) update();
+                          }),
+                        ),
+                        Row(
+                          children: [
+                            for (var i = 0; i < names.length; i++)
+                              Expanded(
+                                child: InkWell(
+                                  onTap: () => apply(() => theme = i),
+                                  child: Column(
+                                    children: [
+                                      CircleAvatar(
+                                        backgroundColor: Color(papers[i]),
+                                        child: theme == i
+                                            ? Icon(Icons.check, color: ink)
+                                            : null,
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        names[i],
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ] else ...[
+                        chips(modes, mode, (v) => mode = v),
+                        const SizedBox(height: 12),
+                        const Text('点击区域'),
+                        chips(
+                          ['左退右进', '两侧前进', '左进右退', '仅手势'],
+                          zone,
+                          (v) => zone = v,
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('音量键翻页'),
+                          value: volume,
+                          onChanged: (v) => apply(() {
+                            volume = v;
+                            if (reading) update();
+                          }),
+                        ),
                       ],
-                    ),
-                  ] else ...[
-                    chips(modes, mode, (v) => mode = v),
-                    const SizedBox(height: 12),
-                    const Text('点击区域'),
-                    chips(
-                      ['左退右进', '两侧前进', '左进右退', '仅手势'],
-                      zone,
-                      (v) => zone = v,
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('音量键翻页'),
-                      value: volume,
-                      onChanged: (v) => apply(() {
-                        volume = v;
-                        if (reading) update();
-                      }),
-                    ),
-                  ],
-                ],
+                    ],
+                  ),
+                ),
               ),
             ),
           );

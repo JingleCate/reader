@@ -1,3 +1,5 @@
+import 'journal.dart';
+import 'glass.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -220,8 +222,9 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
       }
     } catch (_) {
       if (mounted)
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('本页无法自动裁边')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('本页无法自动裁边')));
     }
   }
 
@@ -326,30 +329,67 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
       ),
     );
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.book.title, maxLines: 1),
-        actions: [
-          IconButton(
-            onPressed: ready ? contents : null,
-            tooltip: '缩略图与目录',
-            icon: const Icon(Icons.grid_view),
-          ),
-          IconButton(
-            onPressed: ready
-                ? () {
-                    setState(() => single = !single);
-                    widget.db.prefer('pdfMode', single ? '1' : '0');
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted && ready) fit();
-                    });
-                  }
-                : null,
-            tooltip: single ? '切换连续' : '切换单页',
-            icon: Icon(
-              single ? Icons.looks_one_outlined : Icons.view_agenda_outlined,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(64),
+        child: SafeArea(
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+            child: ReaderBar(
+              title: widget.book.title,
+              actions: [
+                IconButton(
+                  tooltip: '书签与朗读',
+                  icon: const Icon(Icons.bookmarks_outlined),
+                  onPressed: !ready
+                      ? null
+                      : () {
+                          final first = page;
+                          bookTools(
+                            context,
+                            widget.db,
+                            widget.book,
+                            '$page',
+                            '第 $page 页',
+                            (v) async {
+                              jump(int.parse(v));
+                            },
+                            (part) async {
+                              if (first + part > c.pageCount) return null;
+                              return (await c.pages[first + part - 1]
+                                          .loadText())
+                                      ?.fullText ??
+                                  '';
+                            },
+                          );
+                        },
+                ),
+                IconButton(
+                  onPressed: ready ? contents : null,
+                  tooltip: '缩略图与目录',
+                  icon: const Icon(Icons.grid_view),
+                ),
+                IconButton(
+                  onPressed: ready
+                      ? () {
+                          setState(() => single = !single);
+                          widget.db.prefer('pdfMode', single ? '1' : '0');
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted && ready) fit();
+                          });
+                        }
+                      : null,
+                  tooltip: single ? '切换连续' : '切换单页',
+                  icon: Icon(
+                    single
+                        ? Icons.looks_one_outlined
+                        : Icons.view_agenda_outlined,
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
       body: SafeArea(
         child: ColoredBox(
@@ -362,57 +402,61 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
       ),
       bottomNavigationBar: ready
           ? SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: page > 1 ? () => jump(page - 1) : null,
-                        icon: const Icon(Icons.chevron_left),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: page.toDouble(),
-                          min: 1,
-                          max: math.max(2, c.pageCount).toDouble(),
-                          onChanged: c.pageCount == 1
-                              ? null
-                              : (v) => jump(v.round()),
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              child: Frost(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        IconButton(
+                          onPressed: page > 1 ? () => jump(page - 1) : null,
+                          icon: const Icon(Icons.chevron_left),
                         ),
-                      ),
-                      Text('$page / ${c.pageCount}'),
-                      IconButton(
-                        onPressed: page < c.pageCount
-                            ? () => jump(page + 1)
-                            : null,
-                        icon: const Icon(Icons.chevron_right),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      IconButton(
-                        tooltip: '缩小',
-                        onPressed: () =>
-                            move(c.centerPosition, c.currentZoom / 1.25),
-                        icon: const Icon(Icons.remove),
-                      ),
-                      TextButton(
-                        onPressed: fit,
-                        child: Text(single ? '整页' : '适宽'),
-                      ),
-                      TextButton(onPressed: crop, child: const Text('本页裁边')),
-                      IconButton(
-                        tooltip: '放大',
-                        onPressed: () =>
-                            move(c.centerPosition, c.currentZoom * 1.25),
-                        icon: const Icon(Icons.add),
-                      ),
-                    ],
-                  ),
-                ],
+                        Expanded(
+                          child: Slider(
+                            value: page.toDouble(),
+                            min: 1,
+                            max: math.max(2, c.pageCount).toDouble(),
+                            onChanged: c.pageCount == 1
+                                ? null
+                                : (v) => jump(v.round()),
+                          ),
+                        ),
+                        Text('$page / ${c.pageCount}'),
+                        IconButton(
+                          onPressed: page < c.pageCount
+                              ? () => jump(page + 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        IconButton(
+                          tooltip: '缩小',
+                          onPressed: () =>
+                              move(c.centerPosition, c.currentZoom / 1.25),
+                          icon: const Icon(Icons.remove),
+                        ),
+                        TextButton(
+                          onPressed: fit,
+                          child: Text(single ? '整页' : '适宽'),
+                        ),
+                        TextButton(onPressed: crop, child: const Text('本页裁边')),
+                        IconButton(
+                          tooltip: '放大',
+                          onPressed: () =>
+                              move(c.centerPosition, c.currentZoom * 1.25),
+                          icon: const Icon(Icons.add),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             )
           : null,

@@ -9,6 +9,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'reader_sync.dart';
 
+part 'backup.dart';
+
 class Book {
   final String id;
   String title;

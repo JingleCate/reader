@@ -5,11 +5,13 @@ List<int> paginate(
   TextStyle style,
   double width,
   double height,
-  TextScaler scale,
-) {
+  TextScaler scale, {
+  TextAlign align = TextAlign.start,
+}) {
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
+    textAlign: align,
     textScaler: scale,
   )..layout(maxWidth: width);
   final starts = [0];
