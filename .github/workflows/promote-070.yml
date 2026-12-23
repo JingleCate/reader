@@ -1,0 +1,52 @@
+name: Publish Qiye 0.7.0 from verified run 10
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/promote-070.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.event.before == '950bff13a3884d76d2c25ba2f680137d51bb40cf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify signed build, publish stable release and check update metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: JingleCate/reader
+          SOURCE: 45659eaa140031067c3a8e652a25a5c56ea185fc
+          CERT: ${{ vars.QIYE_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/runs/51303698646 | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .conclusion=="success" and .head_branch=="main"'
+          gh api repos/$GH_REPO/actions/artifacts/17650082040/zip > verified.zip
+          echo '5035c3efad4902c5eeca520ae6254d91d68f53f42fbb09051027ae7fb4b3407f  verified.zip' | sha256sum -c -
+          unzip -q verified.zip qiye-arm64.apk SHA256SUMS certificate.txt
+          sha256sum -c SHA256SUMS
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify --print-certs qiye-arm64.apk > check.txt
+          actual=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' check.txt)
+          test -n "$actual" && test "${actual,,}" = "${CERT,,}"
+          "$(dirname "$tools")/aapt" dump badging qiye-arm64.apk > package.txt
+          grep -F "versionName='0.7.0'" package.txt
+          cat > notes.md <<'NOTES'
+          ## 栖页 0.7.0 · Android ARM64
+
+          - 更新液态玻璃阅读菜单、书架和书籍详情，支持轻量和关闭效果。
+          - 新增排版预设、段落缩进、两端对齐与页眉页脚设置。
+          - 支持 TXT 开篇清理、分卷目录、书签笔记和阅读统计。
+          - 新增本地备份与恢复、系统离线朗读和定时停止。
+
+          下载 **qiye-arm64.apk** 安装。已安装 0.7.0 预览版 #10 的用户无需重复安装。0.6.3 用户可直接覆盖安装。
+
+          备份文件未加密，请妥善保存。朗读需要系统离线语音包，扫描 PDF 不支持文字识别。
+          NOTES
+          gh release create v0.7.0 qiye-arm64.apk SHA256SUMS certificate.txt --repo "$GH_REPO" --target "$SOURCE" --title "栖页 v0.7.0" --notes-file notes.md --latest
+          digest=sha256:$(sha256sum qiye-arm64.apk | cut -d' ' -f1)
+          for attempt in {1..8}; do
+            if gh api repos/$GH_REPO/releases/latest | jq -e --arg d "$digest" '.tag_name=="v0.7.0" and (.prerelease==false) and (.draft==false) and any(.assets[]; .name=="qiye-arm64.apk" and .size>0 and .digest==$d and .browser_download_url=="https://github.com/JingleCate/reader/releases/download/v0.7.0/qiye-arm64.apk")'; then exit 0; fi
+            sleep 4
+          done
+          exit 1
