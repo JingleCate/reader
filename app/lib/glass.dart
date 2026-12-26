@@ -312,6 +312,7 @@ class ReaderBar extends StatelessWidget {
 }
 
 /// Shared surface for choices, reading tools and long scrollable panels.
+const qiyeBarrier = Color(0x10000000);
 Future<T?> qiyeSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -324,7 +325,7 @@ Future<T?> qiyeSheet<T>({
   backgroundColor: Colors.transparent,
   elevation: 0,
   showDragHandle: false,
-  barrierColor: Colors.black26,
+  barrierColor: qiyeBarrier,
   builder: (ctx) => Padding(
     padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
     child: SafeArea(

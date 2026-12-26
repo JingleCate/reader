@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' as f;
 
 import 'dart:io';
@@ -10,7 +11,11 @@ import 'library.dart';
 import 'shelf.dart';
 
 final themeMode = ValueNotifier(ThemeMode.system);
-void main() => runApp(const ReaderApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  runApp(const ReaderApp());
+}
 
 class ReaderApp extends StatelessWidget {
   const ReaderApp({super.key});

@@ -1,3 +1,6 @@
+import '../lib/appearance.dart';
+import '../lib/pages.dart';
+import '../lib/typeset.dart';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:forui/forui.dart' as f;
@@ -10,6 +13,124 @@ import '../lib/chapter_drawer.dart';
 import '../lib/reading.dart';
 
 void main() {
+  test('全局排版、纸张、手势和亮度在切书与重启后保持一致', () async {
+    final dir = await Directory.systemTemp.createTemp('global_reader');
+    addTearDown(() => dir.delete(recursive: true));
+    final db = Library(dir);
+    await db.load();
+    final settings = Appearance(db),
+        txt = Appearance(db),
+        epub = Appearance(db);
+    expect(settings.size, 19);
+    txt
+      ..size = 23
+      ..line = 1.85
+      ..gap = 7
+      ..spacing = .75
+      ..margin = 17
+      ..vertical = 13
+      ..indent = true
+      ..bold = true
+      ..font = '宋体'
+      ..header = false
+      ..footer = false
+      ..save();
+    expect(settings.size, 23);
+    expect(epub.line, 1.85);
+    epub
+      ..theme = 2
+      ..light = .43
+      ..mode = '平移'
+      ..zone = '仅手势'
+      ..volume = true
+      ..save();
+    expect(txt.theme, 2);
+    expect(settings.mode, '平移');
+    db.close();
+    final reopened = Library(dir);
+    await reopened.load();
+    final p = Appearance(reopened);
+    expect(
+      [
+        p.size,
+        p.line,
+        p.gap,
+        p.spacing,
+        p.margin,
+        p.vertical,
+        p.indent,
+        p.bold,
+        p.font,
+        p.header,
+        p.footer,
+        p.theme,
+        p.light,
+        p.mode,
+        p.zone,
+        p.volume,
+      ],
+      [
+        23,
+        1.85,
+        7,
+        .75,
+        17,
+        13,
+        true,
+        true,
+        '宋体',
+        false,
+        false,
+        2,
+        .43,
+        '平移',
+        '仅手势',
+        true,
+      ],
+    );
+    reopened.close();
+  });
+
+  testWidgets('段距、两端对齐缩进、分页和小数值', (t) async {
+    expect(Appearance.decimal(17.99999999), '18');
+    expect(Appearance.decimal(1.849999999), '1.85');
+    const style = TextStyle(fontSize: 20, height: 1.5);
+    final doc = DisplayText('测试一\n\n测试二', clean: true, gap: true, indent: true);
+    for (final gap in [4.0, 12.0, 24.0]) {
+      final span = bodySpan(doc.text, style, gap);
+      final painter = TextPainter(
+        text: span,
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.justify,
+      )..layout(maxWidth: 300);
+      final lines = painter.computeLineMetrics();
+      expect(lines.length, 3);
+      expect(lines[1].height, closeTo(gap, 1));
+      expect(
+        painter
+            .getOffsetForCaret(
+              TextPosition(offset: doc.text.indexOf('测')),
+              Rect.zero,
+            )
+            .dx,
+        greaterThanOrEqualTo(39),
+      );
+      expect(
+        paginate(
+          doc.text,
+          style,
+          300,
+          63,
+          TextScaler.noScaling,
+          align: TextAlign.justify,
+          gap: gap,
+        ),
+        [0, doc.text.lastIndexOf('\u2060')],
+      );
+      painter.dispose();
+    }
+  });
+
   setUp(() {
     glassMode.value = '关闭';
   });
@@ -142,15 +263,31 @@ void main() {
     expect(find.text('液态玻璃'), findsOneWidget);
     await press(find.text('应用外观'));
     expect(find.text('浅色'), findsOneWidget);
+    await press(find.byTooltip('关闭'));
     await press(find.text('液态玻璃'));
     expect(find.text('玻璃强度'), findsOneWidget);
     expect(find.text('浅色'), findsNothing);
-    await press(find.text('液态玻璃'));
+    await press(find.byTooltip('关闭'));
     await press(find.text('字体与排版'));
     expect(find.text('更多排版设置'), findsOneWidget);
+    final buttons = find.byIcon(Icons.add);
+    expect(buttons, findsNWidgets(3));
+    for (int i = 1; i < 3; i++) {
+      expect(
+        t.getRect(buttons.at(i)).top - t.getRect(buttons.at(i - 1)).bottom,
+        greaterThanOrEqualTo(10),
+      );
+    }
     await press(find.text('宋体'));
     await press(find.text('完成'));
     expect(db.pref('face', ''), '宋体');
+    await press(find.text('字体与排版'));
+    await press(find.text('更多排版设置'));
+    expect(find.text('段间距'), findsOneWidget);
+    for (final title in ['亮度', '翻页', '点击区域', '两端对齐', '段间空一行']) {
+      expect(find.text(title), findsNothing);
+    }
+    await press(find.text('完成'));
     await press(find.text('书架'));
     await press(find.byTooltip('导入'));
     expect(find.text('可多选 TXT、EPUB、PDF'), findsOneWidget);
@@ -161,9 +298,9 @@ void main() {
       findsOneWidget,
     );
     await press(find.byTooltip('关闭'));
-    await press(find.text('文件夹'));
+    expect(find.text('全部书籍'), findsNothing);
     expect(find.text('新建文件夹'), findsOneWidget);
-    await press(find.text('全部书籍'));
+
     await press(find.byTooltip('书籍详情'));
     expect(find.byType(TextFormField), findsNothing);
     await t.ensureVisible(find.text('设置分组'));
@@ -175,11 +312,13 @@ void main() {
     await press(find.byTooltip('书籍详情'));
     await t.ensureVisible(find.text('移动到文件夹'));
     await press(find.text('移动到文件夹'));
-    await press(find.text('新建文件夹'));
-    await press(find.text('未归类'));
+    await press(find.text('新建文件夹').last);
+    await press(find.text('根目录'));
     await t.enterText(find.byType(TextField), '小说');
     await press(find.text('保存'));
     expect(db.books.single.group, '小说');
+    expect(find.byTooltip('书籍详情'), findsNothing);
+    await press(find.text('小说'));
     expect(db.books.single.category, '历史');
     await press(find.byTooltip('书籍详情'));
     await press(find.text('编辑'));
@@ -187,6 +326,60 @@ void main() {
     await t.enterText(find.byType(TextFormField).first, '渡口');
     await press(find.text('保存'));
     expect(db.books.single.title, '渡口');
+  });
+  testWidgets('长短书名封面等高，长按原地多选并清除进度', (t) async {
+    t.view.physicalSize = const Size(360, 740);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final dir = Directory.systemTemp.createTempSync('shelf_ui');
+    final db = Library(dir);
+    addTearDown(() {
+      db.close();
+      dir.deleteSync(recursive: true);
+    });
+    await t.runAsync(() async {
+      await db.load();
+      final file = await File('${dir.path}/江上夜航.txt').writeAsString('第一章 故事');
+      final book = await db.add(XFile(file.path));
+      await db.mark(book, 'utf8:0');
+      final longFile = await File(
+        '${dir.path}/回到明朝当王爷.txt',
+      ).writeAsString('测试长书名');
+      await db.add(XFile(longFile.path));
+    });
+    await t.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: f.FLocalizations.localizationsDelegates,
+        supportedLocales: f.FLocalizations.supportedLocales,
+        builder: (ctx, child) =>
+            f.FTheme(data: f.FTheme.neutral.light.touch, child: child!),
+        home: Bookshelf(db),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.textContaining('继续阅读'), findsOneWidget);
+    Future<void> press(Finder f) async {
+      await t.tap(f);
+      await t.pumpAndSettle();
+    }
+
+    await press(find.text('书架'));
+    final covers = find.byType(Cover);
+    expect(covers, findsNWidgets(2));
+    final rect = t.getRect(covers.first);
+    expect(rect.height, closeTo(t.getSize(covers.last).height, .001));
+    expect(rect.width / rect.height, closeTo(.75, .001));
+    await t.longPress(covers.first);
+    await t.pumpAndSettle();
+    expect(t.getRect(covers.first), rect);
+    expect(find.text('已选 1 本'), findsOneWidget);
+    await press(find.text('全选'));
+    await press(find.text('移出书架'));
+    await press(find.text('确认移除'));
+    expect(
+      db.books.every((b) => b.hidden && b.updated == 0 && b.anchor.isEmpty),
+      isTrue,
+    );
   });
 
   testWidgets('全书进度条随手指移动，仅松手时提交一次跳转', (t) async {

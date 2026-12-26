@@ -6,7 +6,7 @@ const sep = '\u001f';
 String parentOf(String p) => p.contains(sep) ? p.split(sep).first : '';
 String leaf(String path) => path.split(sep).last;
 String displayPath(String path) =>
-    path.isEmpty ? '未归类' : path.replaceAll(sep, ' / ');
+    path.isEmpty ? '根目录' : path.replaceAll(sep, ' / ');
 bool inside(String path, String root) =>
     path == root || path.startsWith('$root$sep');
 
@@ -25,7 +25,7 @@ class Folders {
       paths.where((p) => parentOf(p) == root).toList()..sort();
   String pathFor(String root, String name) {
     if (root.isNotEmpty && (!paths.contains(root) || root.contains(sep)))
-      throw const FormatException('最多两层文件夹');
+      throw const FormatException('子文件夹内不能再建文件夹');
     if (name.trim().isEmpty || name.contains(sep) || name.contains('/'))
       throw const FormatException('请填写有效名称');
     return root.isEmpty ? name.trim() : root + sep + name.trim();
@@ -45,7 +45,7 @@ class Folders {
       throw const FormatException('不能移入自身或子目录');
     for (final child in children(from)) {
       if (to != null && to.contains(sep))
-        throw const FormatException('移动后会超过两层');
+        throw const FormatException('移动后会超过根目录下两层限制');
       mapping[child] = to == null ? leaf(child) : to + sep + leaf(child);
     }
     final next = paths.difference(mapping.keys.toSet());

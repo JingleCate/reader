@@ -1,5 +1,3 @@
-import 'journal.dart';
-import 'package:html/parser.dart' as html;
 import 'glass.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -15,7 +13,8 @@ import 'library.dart';
 class EpubScreen extends StatefulWidget {
   final Library db;
   final Book book;
-  const EpubScreen(this.db, this.book, {super.key});
+  final String initial;
+  const EpubScreen(this.db, this.book, this.initial, {super.key});
   @override
   State<EpubScreen> createState() => _EpubState();
 }
@@ -23,7 +22,8 @@ class EpubScreen extends StatefulWidget {
 class _EpubState extends State<EpubScreen> {
   late final prefs = Appearance(widget.db);
   late final path = widget.db.file(widget.book).path;
-  late bool original = widget.db.pref('epubStyle', '0') == '1';
+  final original = true;
+  int percent = 0;
   final web = WebViewController();
   final history = <String>[];
   EpubIndex? index;
@@ -32,6 +32,8 @@ class _EpubState extends State<EpubScreen> {
   File? temp;
   bool loading = true, failed = false, bars = false;
   int epoch = 0;
+  String chapterName = '';
+  int page = 1, total = 1;
   int get current => index!.spine.indexOf(resource);
   @override
   void initState() {
@@ -67,7 +69,7 @@ class _EpubState extends State<EpubScreen> {
         ),
       );
       index = await publication(path);
-      if (mounted) await resume(widget.book.anchor);
+      if (mounted) await resume(widget.initial);
     } catch (_) {
       if (mounted) setState(() => failed = true);
     }
@@ -93,15 +95,18 @@ class _EpubState extends State<EpubScreen> {
     });
     final parts = href.split('#');
     resource = parts.first;
+    chapterName =
+        index!.toc
+            .where((e) => e.href.split('#').first == resource)
+            .firstOrNull
+            ?.label ??
+        '';
+    page = total = 1;
     fragment = parts.length > 1 ? parts.last : '';
     point = at;
     try {
-      String rgb(Color c) => '#' + c.toARGB32().toRadixString(16).substring(2);
-      final css =
-          '''
- img,svg{max-width:100%;height:auto}body{overflow-wrap:anywhere;}
- ${original ? '' : """body{margin:${prefs.vertical}px ${prefs.margin}px;font:${prefs.size}px/${prefs.line} ${prefs.font.startsWith('本地') ? 'sans-serif' : prefs.family ?? 'sans-serif'};font-weight:${prefs.bold ? 600 : 400};text-align:${prefs.justify ? 'justify' : 'start'};letter-spacing:${prefs.spacing}px;color:${rgb(prefs.ink)};background:${rgb(prefs.paper)}} p{text-indent:${prefs.indent ? 2 : 0}em;margin-block:${prefs.gap ? prefs.line : 0}em} a{color:${prefs.theme >= 3 ? '#9bcdbd' : '#246858'}}"""}
- ''';
+      const css =
+          'img,svg{max-width:100%;height:auto}body{overflow-wrap:anywhere;}';
       final content = await chapterHtml(path, resource, original, css);
       if (!mounted || epoch != token) return;
       final f = await File(
@@ -144,10 +149,11 @@ class _EpubState extends State<EpubScreen> {
  const el=document.getElementById(id)||document.getElementsByName(id)[0];
  if(id&&el)el.scrollIntoView();else restore(${jsonEncode(point)});
  let last=pos(),timer;
- const save=()=>{last=pos();send('pos',last)};
+ const save=()=>{last=pos();const n=Math.max(1,Math.ceil(max()/(innerHeight*.9))+1);
+ send('pos',last,scrollY>=max()-1?n:1+Math.floor((scrollY+.5)/(innerHeight*.9)),n,document.querySelector('h1,h2,h3')?.textContent?.trim().slice(0,100)||'')};
  save();
  addEventListener('scroll',()=>{clearTimeout(timer);timer=setTimeout(save,100)},{passive:true});
- addEventListener('resize',()=>restore(last));
+ addEventListener('resize',()=>{restore(last);save()});
  addEventListener('click',e=>{
  e.preventDefault();const a=e.target.closest('a');
  save();if(a)send('link',a.getAttribute('href')||'');else send('tap',e.clientX/innerWidth);
@@ -164,10 +170,15 @@ class _EpubState extends State<EpubScreen> {
         point = List<num>.from(m[2]);
         position = [Uri.encodeComponent(resource), ...point].join('|');
         if (current >= 0)
-          widget.book.progress =
+          percent =
               ((current + point.last.clamp(0, 1)) * 100 / index!.spine.length)
                   .floor();
-        if (history.isEmpty) widget.db.mark(widget.book, position);
+        setState(() {
+          page = m[3];
+          total = m[4];
+          if (chapterName.isEmpty) chapterName = m[5];
+        });
+
         break;
       case 'link':
         final href = target(resource, m[2]);
@@ -236,217 +247,129 @@ class _EpubState extends State<EpubScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: history.isEmpty && !bars,
-    onPopInvokedWithResult: (ok, _) {
-      if (!ok) {
-        if (history.isNotEmpty) {
-          resume(history.removeLast());
-        } else {
-          setState(() => bars = false);
+  Widget build(BuildContext context) => prefs.systemBars(
+    PopScope(
+      canPop: history.isEmpty && !bars,
+      onPopInvokedWithResult: (ok, _) {
+        if (!ok) {
+          if (history.isNotEmpty) {
+            resume(history.removeLast());
+          } else {
+            setState(() => bars = false);
+          }
         }
-      }
-    },
-    child: Scaffold(
-      resizeToAvoidBottomInset: false,
-      body: SafeArea(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            WebViewWidget(controller: web),
-            if (loading || failed)
-              ColoredBox(
-                color: prefs.paper,
-                child: Center(
-                  child: failed
-                      ? TextButton(
-                          onPressed: () => index == null
-                              ? Navigator.maybePop(context)
-                              : open(index!.spine.first),
-                          child: Text(
-                            index == null ? '无法打开 EPUB，返回书架' : '章节无法显示，回到开头',
-                          ),
-                        )
-                      : const CircularProgressIndicator(),
-                ),
+      },
+      child: Scaffold(
+        backgroundColor: prefs.paper,
+        resizeToAvoidBottomInset: false,
+        body: SafeArea(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Column(
+                children: [
+                  if (prefs.header)
+                    readerLine(
+                      widget.book.title,
+                      '${percent}%',
+                      prefs,
+                      true,
+                      bars,
+                    ),
+                  Expanded(child: WebViewWidget(controller: web)),
+                  if (prefs.footer)
+                    readerLine(chapterName, '$page/$total', prefs, false, bars),
+                ],
               ),
-
-            if (bars || failed || history.isNotEmpty)
-              Align(
-                alignment: Alignment.topCenter,
-                child: Theme(
-                  data: paperTheme(prefs.theme >= 3),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          prefs.paper,
-                          prefs.paper,
-                          prefs.paper.withValues(alpha: 0),
-                        ],
-                        stops: const [0, .8, 1],
-                      ),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
-                      child: ReaderBar(
-                        platformView: true,
-                        title: history.isEmpty ? widget.book.title : '返回原文',
-                        actions: [
-                          if (!loading && !failed)
-                            IconButton(
-                              tooltip: '书签与朗读',
-                              icon: const Icon(Icons.bookmarks_outlined),
-                              onPressed: () async {
-                                final first = current, book = index!;
-                                final here = [
-                                  Uri.encodeComponent(resource),
-                                  ...point,
-                                ].join('|');
-                                final title =
-                                    book.toc
-                                        .where(
-                                          (e) =>
-                                              e.href.split('#').first ==
-                                              resource,
-                                        )
-                                        .firstOrNull
-                                        ?.label ??
-                                    '第 ${first + 1} 节';
-                                await bookTools(
-                                  context,
-                                  widget.db,
-                                  widget.book,
-                                  here,
-                                  '$title · ${widget.book.progress}%',
-                                  (v) async {
-                                    history.clear();
-                                    await resume(v);
-                                  },
-                                  (part) async {
-                                    if (part == 0) {
-                                      final result = await web
-                                          .runJavaScriptReturningResult(
-                                            'JSON.stringify(Array.from(document.querySelectorAll("h1,h2,h3,h4,p,li,pre,blockquote")).filter(e=>e.getBoundingClientRect().bottom>0).map(e=>e.innerText).join(String.fromCharCode(10)))',
-                                          );
-                                      dynamic content = result;
-                                      for (
-                                        int n = 0;
-                                        n < 2 &&
-                                            content is String &&
-                                            content.startsWith('"');
-                                        n++
-                                      ) {
-                                        try {
-                                          content = jsonDecode(content);
-                                        } catch (_) {
-                                          break;
-                                        }
-                                      }
-                                      return content.toString();
-                                    }
-                                    if (first < 0 ||
-                                        first + part >= book.spine.length)
-                                      return null;
-                                    return archiveRead(
-                                      path,
-                                      (a) =>
-                                          html
-                                              .parse(
-                                                source(
-                                                  a,
-                                                  book.spine[first + part],
-                                                ),
-                                              )
-                                              .body
-                                              ?.text ??
-                                          '',
-                                    );
-                                  },
-                                );
-                              },
+              if (loading || failed)
+                ColoredBox(
+                  color: prefs.paper,
+                  child: Center(
+                    child: failed
+                        ? TextButton(
+                            onPressed: () => index == null
+                                ? Navigator.maybePop(context)
+                                : open(index!.spine.first),
+                            child: Text(
+                              index == null ? '无法打开 EPUB，返回书架' : '章节无法显示，回到开头',
                             ),
-                          if (!loading && !failed)
-                            IconButton(
-                              tooltip: original ? '切换重排' : '切换原书样式',
-                              icon: Icon(
-                                original
-                                    ? Icons.article
-                                    : Icons.article_outlined,
-                              ),
-                              onPressed: () {
-                                original = !original;
-                                widget.db.prefer(
-                                  'epubStyle',
-                                  original ? '1' : '0',
-                                );
-                                open(resource, at: point);
-                              },
-                            ),
-                          if (!loading && !failed)
-                            IconButton(
-                              icon: const Icon(Icons.text_fields),
-                              onPressed: () async {
-                                await prefs.settings(
-                                  context,
-                                  () {},
-                                  epub: true,
-                                );
-                                if (mounted) {
-                                  original = false;
-                                  widget.db.prefer('epubStyle', '0');
-                                  open(resource, at: point);
-                                }
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
+                          )
+                        : const CircularProgressIndicator(),
                   ),
                 ),
-              ),
-            if (index != null && bars)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+
+              if (bars || failed || history.isNotEmpty)
+                Align(
+                  alignment: Alignment.topCenter,
                   child: Theme(
                     data: paperTheme(prefs.theme >= 3),
-                    child: Frost(
-                      platformView: true,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                        children: [
-                          IconButton(
-                            onPressed: current > 0 ? () => step(-1) : null,
-                            icon: const Icon(Icons.chevron_left),
-                          ),
-                          TextButton.icon(
-                            onPressed: toc,
-                            icon: const Icon(Icons.list),
-                            label: Text(
-                              current < 0
-                                  ? '目录'
-                                  : '目录  ${current + 1} / ${index!.spine.length}',
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            prefs.paper,
+                            prefs.paper,
+                            prefs.paper.withValues(alpha: 0),
+                          ],
+                          stops: const [0, .8, 1],
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+                        child: ReaderBar(
+                          platformView: true,
+                          title: history.isEmpty ? widget.book.title : '返回原文',
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('返回阅读'),
                             ),
-                          ),
-                          IconButton(
-                            onPressed:
-                                current >= 0 &&
-                                    current + 1 < index!.spine.length
-                                ? () => step(1)
-                                : null,
-                            icon: const Icon(Icons.chevron_right),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+              if (index != null && bars)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: Theme(
+                      data: paperTheme(prefs.theme >= 3),
+                      child: Frost(
+                        platformView: true,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            IconButton(
+                              onPressed: current > 0 ? () => step(-1) : null,
+                              icon: const Icon(Icons.chevron_left),
+                            ),
+                            Expanded(
+                              child: TextButton(
+                                onPressed: toc,
+                                child: const Text('目录'),
+                              ),
+                            ),
+                            IconButton(
+                              onPressed:
+                                  current >= 0 &&
+                                      current + 1 < index!.spine.length
+                                  ? () => step(1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_right),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     ),

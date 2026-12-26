@@ -192,6 +192,7 @@ Future<void> bookTools(
   Future<void> Function(String) go,
   Future<String?> Function(int) text, {
   VoidCallback? options,
+  String optionsLabel = '编码与分章',
 }) async {
   final rows = db.notes(b);
   final choice = await qiyeSheet<String>(
@@ -204,6 +205,7 @@ Future<void> bookTools(
               : rows[i];
           String note = item['note']!;
           final action = await showDialog<String>(
+            barrierColor: qiyeBarrier,
             context: ctx,
             builder: (dialog) => QiyeDialog(
               title: Text(i == null ? '添加书签' : '编辑书签'),
@@ -268,7 +270,7 @@ Future<void> bookTools(
                 ),
                 if (options != null)
                   ListTile(
-                    title: const Text('编码与分章'),
+                    title: Text(optionsLabel),
                     leading: const Icon(f.FLucideIcons.slidersHorizontal),
                     onTap: () => Navigator.pop(ctx, 'options'),
                   ),

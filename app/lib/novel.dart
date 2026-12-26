@@ -176,28 +176,47 @@ Future<List<Section>> cachedIndex((String, String) params) async {
   return toc;
 }
 
+final volumeHeading = RegExp(r'^第[0-9零一二三四五六七八九十百千万两〇]+[卷部篇]');
+bool volumeOnly(String title, String source) {
+  final body = source.trim();
+  return volumeHeading.hasMatch(title) &&
+      body.startsWith(title) &&
+      body
+          .substring(title.length)
+          .replaceAll(RegExp(r'[\s=_—*＊\-~～·　]'), '')
+          .isEmpty;
+}
+
 Future<List<Section>> groupIndex((String, String, bool) input) async {
   final toc = await cachedIndex((input.$1, input.$2));
-  if (!input.$3 || input.$2.isNotEmpty || toc.length < 2) return toc;
   final result = <Section>[];
-  final volume = RegExp(r'^第[0-9零一二三四五六七八九十百千万两〇]+[卷部篇]');
-  final decoration = RegExp(r'^[\s=_—*＊\-~～·　]+$');
   String label = '';
   for (int i = 0; i < toc.length; i++) {
     final s = toc[i];
-    if (i < toc.length - 1 &&
-        s.end - s.start <= 4096 &&
-        (volume.hasMatch(s.title) || s.title == '开篇')) {
-      final body = (await readText(input.$1, s)).trim();
-      if (volume.hasMatch(s.title) && body.startsWith(s.title)) {
-        final rest = body.substring(s.title.length);
-        if (rest.isEmpty || decoration.hasMatch(rest)) {
-          label = s.title;
+    if (volumeHeading.hasMatch(s.title)) {
+      label = input.$3 ? s.title : '';
+      final raw = await readText(input.$1, s);
+      final lineEnd = raw.indexOf('\n') + 1;
+      if (lineEnd > 0 && !volumeOnly(s.title, raw)) {
+        final split = s.start + utf8.encode(raw.substring(0, lineEnd)).length;
+        if (split < s.end) {
+          result.add((
+            title: s.title,
+            start: s.start,
+            end: split,
+            resource: label,
+          ));
+          result.add((title: '卷首', start: split, end: s.end, resource: label));
           continue;
         }
-      } else if (body.isEmpty || decoration.hasMatch(body)) {
-        continue;
       }
+    } else if (input.$3 &&
+        input.$2.isEmpty &&
+        s.title == '开篇' &&
+        i < toc.length - 1 &&
+        s.end - s.start <= 4096 &&
+        RegExp(r'^[\s=_—*＊\-~～·　]*$').hasMatch(await readText(input.$1, s))) {
+      continue;
     }
     result.add((title: s.title, start: s.start, end: s.end, resource: label));
   }

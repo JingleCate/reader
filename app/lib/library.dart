@@ -140,6 +140,13 @@ class Library {
           size: r['bytes'] as int,
         );
       }
+      // Older versions kept the last position for removed books.
+      final removed = books.where(
+        (b) =>
+            b.hidden &&
+            (b.updated != 0 || b.progress != 0 || b.history.heads.isNotEmpty),
+      );
+      if (removed.isNotEmpty) organize(removed, hide: true);
       for (final b in books.where((b) => source(b) != null)) {
         await clearSession(b);
       }
@@ -240,12 +247,22 @@ class Library {
     _db.execute('BEGIN IMMEDIATE');
     try {
       for (final b in rows) {
+        if (hide) {
+          _db.execute("UPDATE books SET updated=0, heads='[]' WHERE id=?", [
+            b.id,
+          ]);
+          _db.execute('DELETE FROM preferences WHERE name IN (?,?)', [
+            'chapter:' + b.id,
+            'pdf:' + b.id,
+          ]);
+        }
         _db.execute('UPDATE books SET details=? WHERE id=?', [
           jsonEncode({
             ...b.details(),
             'group': group ?? b.group,
             'category': category ?? b.category,
             'hidden': hide,
+            if (hide) 'percent': 0,
           }),
           b.id,
         ]);
@@ -259,6 +276,10 @@ class Library {
       b.category = category ?? b.category;
       b.group = group ?? b.group;
       b.hidden = hide;
+      if (hide) {
+        b.history.reset();
+        b.updated = b.progress = 0;
+      }
     }
   }
 
@@ -283,7 +304,7 @@ class Library {
   }
 
   Future<Book> add(XFile picked, {String? nameOverride}) async {
-    final filename = nameOverride ?? picked.name;
+    final filename = (nameOverride ?? picked.name).split(RegExp(r'[/\\]')).last;
     final dot = filename.lastIndexOf('.');
     if (dot < 0) throw const FormatException('请导入 TXT、EPUB 或 PDF');
     final format = BookFormat.values.byName(
@@ -316,7 +337,7 @@ class Library {
   }
 
   Future<void> mark(Book b, String anchor, {bool resolve = false}) async {
-    if (b.anchor == anchor && !resolve) return;
+    if (b.hidden || (b.anchor == anchor && !resolve)) return;
     final copy = Book.decode(b.encode());
     final progress = copy.history.save(
       device,

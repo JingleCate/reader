@@ -1,3 +1,4 @@
+import 'novel.dart' show volumeHeading;
 import 'dart:convert';
 import 'dart:io';
 
@@ -199,6 +200,17 @@ Future<String> chapterHtml(
         e.attributes['href'] = url;
         e.attributes.removeWhere((k, v) => k.toString() == 'xlink:href');
       }
+    }
+  }
+  if (!original) {
+    final first = doc.body?.querySelector('h1,h2,h3,h4,p');
+    final text = first?.text.trim() ?? '';
+    if (first != null &&
+        text.length <= 70 &&
+        volumeHeading.hasMatch(text) &&
+        doc.body!.text.trimLeft().startsWith(text) &&
+        first.querySelector('img,svg') == null) {
+      first.attributes['data-qiye-volume'] = 'true';
     }
   }
   doc.head!.innerHtml =

@@ -1,3 +1,5 @@
+import '../lib/epub_flow.dart';
+import '../lib/novel.dart' show readText;
 import 'dart:io';
 import 'dart:convert';
 
@@ -58,11 +60,23 @@ void main() {
     add('B/style.css', 'p{color:teal}');
     add(
       'B/text/a.xhtml',
-      '<link rel="stylesheet" href="../style.css"><p onclick="bad()">雨<a href="#note">注</a></p><img src="../cover.png"><aside id="note">小雨</aside><script>bad()</script>',
+      '<link rel="stylesheet" href="../style.css"><h1>第一卷 江南</h1><p onclick="bad()">雨<a href="#note">注</a></p><img src="../cover.png"><aside id="note">小雨</aside><script>bad()</script>',
     );
     await file.writeAsBytes(ZipEncoder().encode(zip));
     final book = await publication(file.path);
     expect(book.cover, 'B/cover.png');
+    final flow = await epubFlow(file.path);
+    expect(flow.sections.first.title, '第一卷 江南');
+    expect(flow.sections.last.title, '注');
+    expect(
+      await readText(file.path + '.utf8', flow.sections[1]),
+      contains('雨注'),
+    );
+    expect(
+      epubOffset(flow, 'B%2Ftext%2Fa.xhtml|0|0|0.5'),
+      closeTo(flow.sections.last.end / 2, 1),
+    );
+    expect((await epubFlow(file.path)).sections, flow.sections);
     expect(book.toc.last.depth, 1);
     expect(book.toc.last.href, target(book.spine.first, '#note'));
     expect(target(book.spine.first, 'https://example.com'), '');
@@ -74,6 +88,7 @@ void main() {
         'body{}',
       );
       expect(markup.contains('color:teal'), original);
+      expect(markup.contains('data-qiye-volume'), !original);
       expect(markup, contains('data:image/png;base64,'));
       expect(markup, contains('id="note"'));
       expect(markup, isNot(contains('bad()')));

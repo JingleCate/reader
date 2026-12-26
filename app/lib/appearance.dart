@@ -10,7 +10,12 @@ import 'library.dart';
 
 class Appearance {
   final Library db;
-  Appearance(this.db);
+  // All reader routes and the settings screen share one live set per library.
+  static final _shared = Expando<Appearance>();
+  factory Appearance(Library db) => _shared[db] ??= Appearance._(db);
+  Appearance._(this.db);
+  static void afterRestore(Library db) => _shared[db] = null;
+  final _saved = <String, String>{};
   static const channel = MethodChannel('qiye/controls');
   static const papers = [
     0xfffaf8f1,
@@ -30,17 +35,33 @@ class Appearance {
       light = number('brightness', -1);
   late String font = db.pref('face', '系统');
   late bool indent = db.pref('indent', '0') == '1',
-      gap = db.pref('gap', '0') == '1',
       bold = db.pref('bold', '0') == '1',
-      justify = db.pref('justify', '0') == '1',
       header = db.pref('header', '1') == '1',
       footer = db.pref('footer', '1') == '1';
   late double vertical = number('vertical', 16);
-  TextAlign get alignment => justify ? TextAlign.justify : TextAlign.start;
+  late double gap = number(
+    'paragraphGap',
+    db.pref('gap', '0') == '1' ? 16 : 0,
+  ).clamp(0.0, 32.0).toDouble();
+  TextAlign get alignment => TextAlign.justify;
+  static double rounded(double n) => double.parse(n.toStringAsFixed(2));
+  static String decimal(double n) =>
+      rounded(n).toString().replaceFirst(RegExp(r'\.0$'), '');
   late bool volume = db.pref('volume', '0') == '1';
   late String zone = db.pref('zone', '左退右进');
   double number(String key, double value) =>
-      double.tryParse(db.pref(key, ' ')) ?? value;
+      rounded(double.tryParse(db.pref(key, ' ')) ?? value);
+  Widget systemBars(Widget child) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: (theme >= 3 ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+        .copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Colors.transparent,
+          systemNavigationBarDividerColor: Colors.transparent,
+          systemNavigationBarContrastEnforced: false,
+          systemStatusBarContrastEnforced: false,
+        ),
+    child: ColoredBox(color: paper, child: child),
+  );
   Color get paper => Color(papers[theme]);
   Color get ink =>
       theme >= 3 ? const Color(0xffd1d6d0) : const Color(0xff272b26);
@@ -62,22 +83,26 @@ class Appearance {
   );
   Future<void> loadFont() async {
     if (!font.startsWith('本地')) return;
+    final requested = font;
     final file = File('${db.dir.path}/$font');
     try {
       final loader = FontLoader(font)
         ..addFont(file.readAsBytes().then((b) => ByteData.sublistView(b)));
       await loader.load();
     } catch (_) {
-      font = '系统';
+      if (font == requested) {
+        font = '系统';
+        save();
+      }
     }
   }
 
   void save() {
     final settings = {
       'indent': indent ? 1 : 0,
-      'gap': gap ? 1 : 0,
+      'paragraphGap': gap,
       'bold': bold ? 1 : 0,
-      'justify': justify ? 1 : 0,
+
       'vertical': vertical,
       'header': header ? 1 : 0,
       'footer': footer ? 1 : 0,
@@ -93,7 +118,10 @@ class Appearance {
       'zone': zone,
     };
     for (final e in settings.entries) {
-      db.prefer(e.key, e.value.toString());
+      final value = e.value.toString();
+      if (_saved[e.key] == value) continue;
+      if (db.pref(e.key, '') != value) db.prefer(e.key, value);
+      _saved[e.key] = value;
     }
   }
 
@@ -118,45 +146,17 @@ class Appearance {
     return (x < .33 ? -1 : 1) * (zone == '左进右退' ? -1 : 1);
   }
 
-  Future<void> settings(
-    BuildContext context,
-    VoidCallback preview, {
-    bool epub = false,
-  }) async {
+  Future<void> settings(BuildContext context, VoidCallback preview) async {
     await qiyeSheet<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
           void apply(VoidCallback edit) {
             refresh(edit);
+            save();
             preview();
           }
 
-          Widget options(
-            String label,
-            List<String> items,
-            String value,
-            ValueChanged<String> change,
-          ) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final v in items)
-                    ChoiceChip(
-                      showCheckmark: false,
-                      label: Text(v),
-                      selected: value == v,
-                      onSelected: (_) => apply(() => change(v)),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-            ],
-          );
           Widget range(
             String title,
             double value,
@@ -173,13 +173,14 @@ class Appearance {
                   min: min,
                   max: max,
                   divisions: divisions,
-                  onChanged: (v) => apply(() => change(v)),
+                  onChanged: (v) {
+                    refresh(() => change(rounded(v)));
+                    preview();
+                  },
+                  onChangeEnd: (_) => save(),
                 ),
               ),
-              SizedBox(
-                width: 44,
-                child: Text(value < 0 ? '自动' : value.toStringAsFixed(1)),
-              ),
+              SizedBox(width: 50, child: Text(decimal(value))),
             ],
           );
           return SizedBox(
@@ -191,7 +192,7 @@ class Appearance {
                   children: [
                     const Expanded(
                       child: Text(
-                        '阅读设置',
+                        '更多排版设置',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 21,
@@ -203,38 +204,6 @@ class Appearance {
                       child: const Text('完成'),
                     ),
                   ],
-                ),
-                Wrap(
-                  spacing: 10,
-                  children: [
-                    for (int i = 0; i < papers.length; i++)
-                      Tooltip(
-                        message: names[i],
-                        child: GestureDetector(
-                          onTap: () => apply(() => theme = i),
-                          child: CircleAvatar(
-                            backgroundColor: Color(papers[i]),
-                            child: i == theme
-                                ? Icon(Icons.check_rounded, color: ink)
-                                : null,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                range('亮度', light, .03, 1, 32, (v) {
-                  light = v;
-                  update();
-                }),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: () => apply(() {
-                      light = -1;
-                      update();
-                    }),
-                    child: const Text('跟随系统亮度'),
-                  ),
                 ),
                 Wrap(
                   spacing: 6,
@@ -259,7 +228,8 @@ class Appearance {
                         margin = 20;
                         vertical = 16;
                         spacing = .5;
-                        indent = gap = bold = justify = false;
+                        indent = bold = false;
+                        gap = 0;
                         header = footer = true;
                         font = '系统';
                       }),
@@ -272,27 +242,33 @@ class Appearance {
                   color: paper,
                   child: Padding(
                     padding: const EdgeInsets.all(14),
-                    child: Text(
-                      (indent ? '　　' : '') + '天色渐暗，水面浮起一层薄雾。岸边的灯火一盏接一盏亮了起来。',
-                      style: style,
-                      textAlign: alignment,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (i, line) in [
+                          '天色渐暗，水面浮起一层薄雾。',
+                          '岸边的灯火一盏接一盏亮了起来。',
+                        ].indexed)
+                          Padding(
+                            padding: EdgeInsets.only(top: i == 0 ? 0 : gap),
+                            child: Text(
+                              (indent ? '\u2060　　' : '') + line,
+                              style: style,
+                              textAlign: alignment,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
-                range('字号', size, 14, 32, 18, (v) => size = v),
-                range('行距', line, 1.2, 2.6, 14, (v) => line = v),
+                range('段间距', gap, 0, 32, 32, (v) => gap = v),
                 range('字距', spacing, 0, 3, 12, (v) => spacing = v),
-                range('页边距', margin, 8, 40, 16, (v) => margin = v),
                 range('上下留白', vertical, 4, 36, 16, (v) => vertical = v),
                 for (final item in <(String, bool, ValueChanged<bool>)>[
                   ('首行缩进两字', indent, (v) => indent = v),
-                  ('段间空一行', gap, (v) => gap = v),
                   ('加粗正文', bold, (v) => bold = v),
-                  ('两端对齐', justify, (v) => justify = v),
-                  if (!epub) ...[
-                    ('显示页眉', header, (v) => header = v),
-                    ('显示页脚', footer, (v) => footer = v),
-                  ],
+                  ('显示页眉', header, (v) => header = v),
+                  ('显示页脚', footer, (v) => footer = v),
                 ])
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -300,65 +276,34 @@ class Appearance {
                     value: item.$2,
                     onChanged: (v) => apply(() => item.$3(v)),
                   ),
-                options(
-                  '字体',
-                  [
-                    '系统',
-                    '宋体',
-                    '等宽',
-                    if (!epub && db.pref('localFace', '').isNotEmpty)
-                      db.pref('localFace', ''),
-                  ],
-                  font,
-                  (v) {
-                    font = v;
-                    loadFont().then((_) {
-                      if (ctx.mounted) preview();
-                    });
+                TextButton(
+                  onPressed: () async {
+                    final file = await openFile(
+                      acceptedTypeGroups: [
+                        const XTypeGroup(
+                          label: '字体',
+                          extensions: ['ttf', 'otf'],
+                          mimeTypes: ['*/*'],
+                        ),
+                      ],
+                    );
+                    if (file == null || !ctx.mounted) return;
+                    if (!RegExp(
+                      r'\.(ttf|otf)$',
+                      caseSensitive: false,
+                    ).hasMatch(file.name))
+                      return;
+                    final key = '本地${DateTime.now().millisecondsSinceEpoch}';
+                    await file.saveTo('${db.dir.path}/$key');
+                    font = key;
+                    await loadFont();
+                    if (font == key) {
+                      db.prefer('localFace', key);
+                      save();
+                    }
+                    if (ctx.mounted) apply(() {});
                   },
-                ),
-                if (!epub)
-                  TextButton(
-                    onPressed: () async {
-                      final file = await openFile(
-                        acceptedTypeGroups: [
-                          const XTypeGroup(
-                            label: '字体',
-                            extensions: ['ttf', 'otf'],
-                            mimeTypes: ['*/*'],
-                          ),
-                        ],
-                      );
-                      if (file == null || !ctx.mounted) return;
-                      if (!RegExp(
-                        r'\.(ttf|otf)$',
-                        caseSensitive: false,
-                      ).hasMatch(file.name))
-                        return;
-                      final key = '本地${DateTime.now().millisecondsSinceEpoch}';
-                      await file.saveTo('${db.dir.path}/$key');
-                      font = key;
-                      await loadFont();
-                      if (font == key) db.prefer('localFace', key);
-                      if (ctx.mounted) apply(() {});
-                    },
-                    child: const Text('导入本地字体'),
-                  ),
-                if (!epub) options('翻页', modes, mode, (v) => mode = v),
-                options(
-                  '点击区域',
-                  ['左退右进', '两侧前进', '左进右退', '仅手势'],
-                  zone,
-                  (v) => zone = v,
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('音量键翻页'),
-                  value: volume,
-                  onChanged: (v) => apply(() {
-                    volume = v;
-                    update();
-                  }),
+                  child: const Text('导入本地字体'),
                 ),
               ],
             ),
@@ -383,11 +328,12 @@ class Appearance {
       elevation: 0,
       useSafeArea: true,
       isScrollControlled: true,
-      barrierColor: reading ? Colors.transparent : null,
+      barrierColor: qiyeBarrier,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, rebuild) {
           void apply(VoidCallback fn) {
             rebuild(fn);
+            save();
             preview();
           }
 
@@ -406,38 +352,39 @@ class Appearance {
                 ),
               ),
             );
-            return Row(
-              children: [
-                Expanded(child: Text(label)),
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(26),
-                    color: const Color(0x19838f89),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        onPressed: value <= low ? null : () => move(-1),
-                        icon: const Icon(Icons.remove, size: 18),
-                      ),
-                      SizedBox(
-                        width: 64,
-                        child: Text(
-                          value % 1 == 0
-                              ? value.toInt().toString()
-                              : value.toString(),
-                          textAlign: TextAlign.center,
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(
+                children: [
+                  Expanded(child: Text(label)),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(26),
+                      color: const Color(0x19838f89),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          onPressed: value <= low ? null : () => move(-1),
+                          icon: const Icon(Icons.remove, size: 18),
                         ),
-                      ),
-                      IconButton(
-                        onPressed: value >= high ? null : () => move(1),
-                        icon: const Icon(Icons.add, size: 18),
-                      ),
-                    ],
+                        SizedBox(
+                          width: 58,
+                          child: Text(
+                            decimal(value),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: value >= high ? null : () => move(1),
+                          icon: const Icon(Icons.add, size: 18),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             );
           }
 
@@ -503,6 +450,7 @@ class Appearance {
                         ],
                       ),
                       if (typePanel) ...[
+                        const SizedBox(height: 6),
                         chips(
                           [
                             '系统',
@@ -522,6 +470,7 @@ class Appearance {
                         step('字号', size, 14, 32, 1, (v) => size = v),
                         step('行距', line, 1.2, 2.6, .05, (v) => line = v),
                         step('页边距', margin, 8, 40, 1, (v) => margin = v),
+                        const SizedBox(height: 6),
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('更多排版设置'),
@@ -538,10 +487,12 @@ class Appearance {
                                 min: .03,
                                 onChanged: light < 0
                                     ? null
-                                    : (v) => apply(() {
-                                        light = v;
+                                    : (v) {
+                                        rebuild(() => light = rounded(v));
                                         if (reading) update();
-                                      }),
+                                        preview();
+                                      },
+                                onChangeEnd: (_) => save(),
                               ),
                             ),
                             const Icon(Icons.brightness_high_outlined),
@@ -612,4 +563,39 @@ class Appearance {
     save();
     if (advanced == true && context.mounted) await settings(context, preview);
   }
+}
+
+Widget readerLine(
+  String left,
+  String right,
+  Appearance prefs,
+  bool top,
+  bool hidden,
+) {
+  final style = TextStyle(color: prefs.ink.withAlpha(162), fontSize: 12);
+  return Opacity(
+    opacity: hidden ? 0 : 1,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(
+        prefs.margin,
+        top ? 10 : 4,
+        prefs.margin,
+        top ? 4 : 10,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              left,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(right, style: style),
+        ],
+      ),
+    ),
+  );
 }

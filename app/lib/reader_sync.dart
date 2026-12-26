@@ -55,6 +55,7 @@ final class ReadingHistory {
   final String bookId;
   final BookFormat format;
   final List<Progress> _heads = [];
+  void reset() => _heads.clear();
   ReadingHistory(this.bookId, this.format);
 
   List<Progress> get heads => List.unmodifiable(_heads);

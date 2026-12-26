@@ -18,6 +18,7 @@ class DisplayText {
     required bool clean,
     required bool indent,
     required bool gap,
+    bool normalize = false,
   }) {
     final buf = StringBuffer();
     int at = 0;
@@ -27,12 +28,14 @@ class DisplayText {
       at += line.length + 1;
       final trimmed = line.trim();
       if (clean && ad.hasMatch(trimmed)) continue;
-      if ((gap || clean && (empty || buf.isEmpty)) && trimmed.isEmpty) continue;
+      if ((normalize || gap || clean && (empty || buf.isEmpty)) &&
+          trimmed.isEmpty)
+        continue;
       empty = trimmed.isEmpty;
-      if (lines.isNotEmpty) buf.write(gap ? '\n\n' : '\n');
+      if (lines.isNotEmpty) buf.write(gap ? '\n\u200b\n' : '\n');
       final pad = indent && !empty && !heading.hasMatch(trimmed);
       final displayed = pad ? line.trimLeft() : line;
-      if (pad) buf.write('　　');
+      if (pad) buf.write('\u2060　　');
       lines.add((
         buf.length,
         start + line.length - displayed.length,

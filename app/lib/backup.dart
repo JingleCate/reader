@@ -211,6 +211,7 @@ void validateSettings(Map<String, String> settings) {
       'spacing': (0, 3),
       'margin': (8, 40),
       'vertical': (4, 36),
+      'paragraphGap': (0, 32),
       'brightness': (-1, 1),
     }[e.key];
     if (bounds != null) {

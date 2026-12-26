@@ -22,7 +22,15 @@ void main() {
       db.edit(b);
       db.organize([b], group: '短篇');
       await db.mark(b, 'byte:0|0.4');
+      b.progress = 40;
+      db.organize([b], category: '散文');
+      expect(b.anchor, 'byte:0|0.4');
+      db.prefer('chapter:' + b.id, '旧章节');
+      db.prefer('pdf:' + b.id, '12');
       db.organize([b], hide: true);
+      expect(b.anchor, isEmpty);
+      expect(b.progress, 0);
+      expect(b.updated, 0);
       expect(await db.file(b).exists(), isTrue);
       db.close();
       final after = Library(db.dir);
@@ -32,12 +40,19 @@ void main() {
       expect(row.hidden, isTrue);
       expect(row.group, '短篇');
       expect(row.author, '作者');
+      expect(row.anchor, isEmpty);
+      expect(row.updated, 0);
+      expect(row.progress, 0);
+      expect(after.pref('chapter:' + row.id, ''), isEmpty);
+      expect(after.pref('pdf:' + row.id, ''), isEmpty);
+      after.organize([row]);
+      await after.mark(row, 'byte:0|0.5');
       await after.removeCopies([row]);
       expect(await after.file(row).exists(), isFalse);
       expect(await src.readAsString(), '夜雨');
       final again = await after.add(XFile(src.path), nameOverride: '重命名.txt');
       expect(again.hidden, isFalse);
-      expect(again.anchor, 'byte:0|0.4');
+      expect(again.anchor, isEmpty);
       expect(after.books.length, 1);
       after.close();
     },

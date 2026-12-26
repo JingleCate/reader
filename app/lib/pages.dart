@@ -1,5 +1,25 @@
 import 'package:flutter/material.dart';
 
+// Keep the exact UTF-16 offsets used for anchors and page breaks.
+TextSpan bodySpan(String text, TextStyle style, double gap) {
+  if (gap <= 0 || !text.contains('\n\u200b\n'))
+    return TextSpan(text: text, style: style);
+  final spans = <TextSpan>[];
+  int start = 0;
+  for (final m in '\n\u200b\n'.allMatches(text)) {
+    spans.add(TextSpan(text: text.substring(start, m.start + 1)));
+    spans.add(
+      TextSpan(
+        text: '\u200b\n',
+        style: TextStyle(fontSize: gap, height: 1, letterSpacing: 0),
+      ),
+    );
+    start = m.end;
+  }
+  spans.add(TextSpan(text: text.substring(start)));
+  return TextSpan(style: style, children: spans);
+}
+
 List<int> paginate(
   String text,
   TextStyle style,
@@ -7,9 +27,10 @@ List<int> paginate(
   double height,
   TextScaler scale, {
   TextAlign align = TextAlign.start,
+  double gap = 0,
 }) {
   final painter = TextPainter(
-    text: TextSpan(text: text, style: style),
+    text: bodySpan(text, style, gap),
     textDirection: TextDirection.ltr,
     textAlign: align,
     textScaler: scale,
@@ -22,6 +43,7 @@ List<int> paginate(
       final i = painter
           .getPositionForOffset(Offset(0, y + line.height / 2))
           .offset;
+      if (gap > 0 && text.startsWith('\u200b\n', i)) continue;
       if (i > starts.last && i < text.length) {
         starts.add(i);
         top = y;

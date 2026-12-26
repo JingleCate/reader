@@ -1,3 +1,4 @@
+import 'epub_flow.dart';
 import 'folders.dart' show identifyBook;
 import 'journal.dart';
 import 'typeset.dart';
@@ -49,7 +50,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (txt) {
+    if (format != BookFormat.pdf) {
       prefs.bind(turn);
       prefs.loadFont().then((_) {
         if (mounted) load();
@@ -67,16 +68,18 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   int generation = 0;
   final cache = <int, String>{};
   final typeset = <int, DisplayText>{};
-  late bool clean = widget.db.pref('cleanup', '智能清理') == '智能清理';
+  late bool clean = txt && widget.db.pref('cleanup', '智能清理') == '智能清理';
   DisplayText display(int i) => typeset.putIfAbsent(
     i,
     () => DisplayText(
       cache[i]!,
       clean: clean,
       indent: prefs.indent,
-      gap: prefs.gap,
+      gap: prefs.gap > 0,
+      normalize: clean || !txt,
     ),
   );
+  bool volumePage(int i) => volumeOnly(sections[i].title, cache[i] ?? '');
   void trimLayouts() => typeset.removeWhere((i, _) => !cache.containsKey(i));
   @override
   void didChangeDependencies() {
@@ -86,7 +89,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         screen != null &&
         next != screen &&
         body != null &&
-        txt) {
+        format != BookFormat.pdf) {
       origin = current;
       revision++;
       keys.clear();
@@ -119,13 +122,14 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           detected = widget.db.pref('encoding:${b.id}', b.encoding);
         }
       }
+      if (!txt) flow = await compute(epubFlow, path);
       final toc = txt
           ? await compute(groupIndex, (
               normalized,
               widget.book.rule,
-              widget.db.pref("chapters", "自动识别") == "自动识别",
+              ['自动识别', '按卷分组'].contains(widget.db.pref('chapters', '自动识别')),
             ))
-          : await compute(indexEpub, path);
+          : flow!.sections;
       if (!mounted || generation != g) return;
       if (txt && clean && toc.first.title == '开篇') {
         final first = DisplayText(
@@ -149,15 +153,26 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       }
       sections = toc;
       final anchor = widget.book.anchor;
-      if (txt && anchor.startsWith('utf8:')) {
+      if (anchor.startsWith('utf8:')) {
         final pos = int.tryParse(anchor.substring(5)) ?? 0;
         await showSection(chapterAt(toc, pos), 0, pos);
       } else {
+        if (!txt) {
+          final pos =
+              anchor.isEmpty &&
+                  toc.length > 1 &&
+                  (await readText(normalized, toc.first)).trim() ==
+                      '[插图 · 更多中查看原书]'
+              ? toc[1].start
+              : epubOffset(flow!, anchor);
+          await showSection(chapterAt(toc, pos), 0, pos);
+          return;
+        }
         final saved = anchor.split('|');
         final i = toc.indexWhere((s) => keyOf(s) == saved.first);
         final legacy = int.tryParse(saved.first.replaceFirst('byte:', '')) ?? 0;
         await showSection(
-          i < 0 ? (txt ? chapterAt(toc, legacy) : 0) : i,
+          i < 0 ? chapterAt(toc, legacy) : i,
           i < 0 ? 0 : double.tryParse(saved.last) ?? 0,
         );
       }
@@ -169,11 +184,37 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     }
   }
 
+  EpubFlow? flow;
+  Future<void> originalView() async {
+    auto?.cancel();
+    await flush();
+    if (!mounted) return;
+    final link = flow?.links[current] ?? '';
+    double ratio = 0;
+    if (link.isNotEmpty) {
+      final start = sections[flow!.links.indexOf(link)].start;
+      final end = sections[flow!.links.lastIndexOf(link)].end;
+      ratio =
+          ((visibleByte ?? sections[current].start) - start) / (end - start);
+    }
+    final route = MaterialPageRoute<void>(
+      builder: (_) => EpubScreen(
+        widget.db,
+        widget.book,
+        Uri.encodeComponent(link) + '|' + ratio.toString(),
+      ),
+    );
+    await Navigator.push(context, route);
+    await route.completed;
+    if (mounted) prefs.bind(turn);
+  }
+
   Future<void> options() async {
     final b = widget.book;
     String encoding = b.encoding, rule = b.rule;
     String? issue;
     final ok = await showDialog<bool>(
+      barrierColor: qiyeBarrier,
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, rebuild) => QiyeDialog(
@@ -394,7 +435,9 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           final pos = byte == null
               ? null
               : display(current).position(byte - sections[current].start);
-          final line = pos == null
+          final line = volumePage(current)
+              ? -volumeInset(current, render)
+              : pos == null
               ? (render.size.height - scroll.position.viewportDimension).clamp(
                       0.0,
                       double.infinity,
@@ -450,6 +493,13 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     }
   }
 
+  double volumeInset(int i, RenderParagraph r) => volumePage(i)
+      ? ((scroll.position.viewportDimension -
+                    2 * prefs.vertical -
+                    r.size.height) /
+                2)
+            .clamp(0.0, double.infinity)
+      : 0;
   void record() {
     if (restoring ||
         body == null ||
@@ -467,7 +517,9 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       final r = paragraphAt(i);
       if (r == null) continue;
       final y = r.localToGlobal(Offset.zero, ancestor: box).dy;
-      if (!y.isFinite || y + r.size.height <= prefs.vertical || y >= best)
+      if (!y.isFinite ||
+          y + r.size.height + volumeInset(i, r) <= prefs.vertical ||
+          y >= best)
         continue;
       best = y;
       index = i;
@@ -478,18 +530,38 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     final i = index;
     final data = cache[i];
     if (data == null) return;
-    final at = paragraph
-        .getPositionForOffset(
-          Offset(0, local.clamp(0.0, paragraph.size.height).toDouble() + 1),
-        )
-        .offset;
+    final at = volumePage(i)
+        ? 0
+        : paragraph
+              .getPositionForOffset(
+                Offset(
+                  0,
+                  local.clamp(0.0, paragraph.size.height).toDouble() + 1,
+                ),
+              )
+              .offset;
     final byte = sections[i].start + display(i).byte(at);
     final b = widget.book;
     final end =
         i == sections.length - 1 && pos.extentAfter < 1 && pos.extentBefore > 0;
     final progress = end ? 100 : (100 * byte / sections.last.end).floor();
     final changed = i != current;
-    if (changed || progress != b.progress) {
+    final pageHeight = (pos.viewportDimension - 2 * prefs.vertical).clamp(
+      1.0,
+      double.infinity,
+    );
+    final total = volumePage(i)
+        ? 1
+        : (paragraph.size.height / pageHeight).ceil().clamp(1, 999999);
+    final number = end || local + pageHeight >= paragraph.size.height - 1
+        ? total
+        : (local / pageHeight).floor().clamp(0, total - 1) + 1;
+    if (changed ||
+        progress != b.progress ||
+        scrollPage != number ||
+        scrollTotal != total) {
+      scrollPage = number;
+      scrollTotal = total;
       setState(() {
         current = i;
         body = data;
@@ -538,7 +610,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     });
   }
 
-  Widget continuous(TextStyle style) {
+  Widget continuous(TextStyle style, double height) {
     int first = origin, last = origin;
     while (cache.containsKey(first - 1)) {
       first--;
@@ -546,21 +618,38 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     while (cache.containsKey(last + 1)) {
       last++;
     }
-    Widget chapter(int i) => Padding(
-      key: ValueKey(i),
-      padding: EdgeInsets.fromLTRB(
-        prefs.margin,
-        prefs.vertical,
-        prefs.margin,
-        8,
-      ),
-      child: Text(
-        display(i).text,
-        textAlign: prefs.alignment,
-        key: keys.putIfAbsent(i, () => GlobalKey()),
-        style: style,
-      ),
-    );
+    Widget chapter(int i) {
+      final volume = volumePage(i);
+      final key = keys.putIfAbsent(i, () => GlobalKey());
+      return Padding(
+        key: ValueKey(i),
+        padding: EdgeInsets.symmetric(
+          horizontal: prefs.margin,
+          vertical: prefs.vertical,
+        ),
+        child: volume
+            ? SizedBox(
+                height: (height - 2 * prefs.vertical).clamp(
+                  1.0,
+                  double.infinity,
+                ),
+                child: Center(
+                  child: Text(
+                    sections[i].title,
+                    key: key,
+                    textAlign: TextAlign.center,
+                    style: style,
+                  ),
+                ),
+              )
+            : Text.rich(
+                bodySpan(display(i).text, style, prefs.gap),
+                textAlign: prefs.alignment,
+                key: key,
+              ),
+      );
+    }
+
     final center = ValueKey(('center', revision));
     return NotificationListener<ScrollNotification>(
       onNotification: (e) {
@@ -615,7 +704,10 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) flush();
+    if (state != AppLifecycleState.resumed) {
+      if (format != BookFormat.pdf) prefs.save();
+      flush();
+    }
   }
 
   @override
@@ -623,14 +715,14 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     flush();
     auto?.cancel();
-    if (txt) prefs.release();
+    if (format != BookFormat.pdf) prefs.release();
     scroll.dispose();
     super.dispose();
   }
 
   late final Appearance prefs = Appearance(widget.db);
   List<int> pages = [0];
-  int page = 0;
+  int page = 0, scrollPage = 1, scrollTotal = 1;
   bool changing = false;
   Object? layout;
   int? startByte;
@@ -671,9 +763,17 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       return;
     } else if (scroll.hasClients) {
       final pos = scroll.position;
-      final target = (pos.pixels + d * (pos.viewportDimension - 36))
-          .clamp(pos.minScrollExtent, pos.maxScrollExtent)
-          .toDouble();
+      final target =
+          (pos.pixels +
+                  d *
+                      (volumePage(current)
+                          ? pos.viewportDimension
+                          : (pos.viewportDimension - 2 * prefs.vertical).clamp(
+                              1.0,
+                              double.infinity,
+                            )))
+              .clamp(pos.minScrollExtent, pos.maxScrollExtent)
+              .toDouble();
       if ((target - pos.pixels).abs() > 1) {
         await scroll.animateTo(
           target,
@@ -730,12 +830,17 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       'utf8:$pos',
       '${sections[i].title} · ${widget.book.progress}%\n${String.fromCharCodes(snippet.runes.take(24))}',
       (anchor) async {
-        final byte = int.parse(anchor.substring(5));
+        final byte = !txt && !anchor.startsWith('utf8:')
+            ? epubOffset(flow!, anchor)
+            : int.parse(anchor.substring(5));
         await showSection(chapterAt(sections, byte), 0, byte);
       },
       (part) async {
         if (i + part >= sections.length) return null;
-        if (part == 0) return pageText.text.substring(start);
+        if (part == 0)
+          return pageText.text
+              .substring(start)
+              .replaceAll(RegExp('[\u2060\u200b]'), '');
         return DisplayText(
           await readText(normalized, sections[i + part]),
           clean: clean,
@@ -743,7 +848,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           gap: false,
         ).text;
       },
-      options: options,
+      options: txt ? options : originalView,
+      optionsLabel: txt ? '编码与分章' : '查看原书与插图',
     );
   }
 
@@ -773,7 +879,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         style.fontWeight,
         prefs.indent,
         prefs.gap,
-        prefs.justify,
+
         prefs.vertical,
         scale,
       );
@@ -783,14 +889,17 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       }
       List<int> starts(int i) => measured.putIfAbsent(
         i,
-        () => paginate(
-          display(i).text,
-          style,
-          width,
-          box.maxHeight - 2 * prefs.vertical,
-          scale,
-          align: prefs.alignment,
-        ),
+        () => volumePage(i)
+            ? [0]
+            : paginate(
+                display(i).text,
+                style,
+                width,
+                box.maxHeight - 2 * prefs.vertical,
+                scale,
+                align: prefs.alignment,
+                gap: prefs.gap,
+              ),
       );
       final key = (revision, sizes);
       if (layout != key) {
@@ -829,16 +938,27 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
               horizontal: prefs.margin,
               vertical: prefs.vertical,
             ),
-            alignment: Alignment.topLeft,
-            child: Text(
-              data.substring(
-                offsets[p],
-                p + 1 < offsets.length ? offsets[p + 1] : null,
-              ),
-              style: style,
-              textAlign: prefs.alignment,
-              overflow: TextOverflow.clip,
-            ),
+            alignment: volumePage(i) ? Alignment.center : Alignment.topLeft,
+            child: volumePage(i)
+                ? Text(
+                    sections[i].title,
+                    style: style,
+                    textAlign: TextAlign.center,
+                  )
+                : Text.rich(
+                    bodySpan(
+                      data
+                          .substring(
+                            offsets[p],
+                            p + 1 < offsets.length ? offsets[p + 1] : null,
+                          )
+                          .trimRight(),
+                      style,
+                      prefs.gap,
+                    ),
+                    textAlign: prefs.alignment,
+                    overflow: TextOverflow.clip,
+                  ),
           ),
         );
       }
@@ -852,7 +972,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         commit: commitPage,
       );
     } else {
-      child = continuous(style);
+      child = continuous(style, box.maxHeight);
     }
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -874,7 +994,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       context: context,
       barrierDismissible: true,
       barrierLabel: '关闭目录',
-      barrierColor: Colors.black26,
+      barrierColor: qiyeBarrier,
       transitionDuration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 240),
@@ -1112,106 +1232,74 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (format == BookFormat.pdf) return PdfScreen(widget.db, widget.book);
-    if (!txt) return EpubScreen(widget.db, widget.book);
-    final label = TextStyle(color: prefs.ink.withAlpha(162), fontSize: 12);
-    return PopScope(
-      canPop: !controls,
-      onPopInvokedWithResult: (ok, _) {
-        if (!ok) setState(() => controls = false);
-      },
-      child: Scaffold(
-        backgroundColor: prefs.paper,
-        resizeToAvoidBottomInset: false,
-        body: SafeArea(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (error != null)
-                Column(
-                  children: [
-                    Row(
-                      children: [
-                        BackButton(color: prefs.ink),
-                        TextButton(
-                          onPressed: options,
-                          child: const Text('调整编码与分章'),
-                        ),
-                      ],
-                    ),
-                    Expanded(
-                      child: Center(
-                        child: Text(error!, style: TextStyle(color: prefs.ink)),
-                      ),
-                    ),
-                  ],
-                )
-              else if (body == null)
-                const Center(child: CircularProgressIndicator())
-              else
-                ReaderViewport(
-                  controls,
-                  menu(context),
+
+    return prefs.systemBars(
+      PopScope(
+        canPop: !controls,
+        onPopInvokedWithResult: (ok, _) {
+          if (!ok) setState(() => controls = false);
+        },
+        child: Scaffold(
+          backgroundColor: prefs.paper,
+          resizeToAvoidBottomInset: false,
+          body: SafeArea(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (error != null)
                   Column(
                     children: [
-                      if (prefs.header)
-                        Opacity(
-                          opacity: controls ? 0 : 1,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    widget.book.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: label,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    sections[current].title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.end,
-                                    style: label,
-                                  ),
-                                ),
-                              ],
-                            ),
+                      Row(
+                        children: [
+                          BackButton(color: prefs.ink),
+                          TextButton(
+                            onPressed: txt ? options : originalView,
+                            child: Text(txt ? '调整编码与分章' : '查看原书'),
+                          ),
+                        ],
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            error!,
+                            style: TextStyle(color: prefs.ink),
                           ),
                         ),
-                      Expanded(child: LayoutBuilder(builder: textView)),
-                      if (prefs.footer)
-                        Opacity(
-                          opacity: controls ? 0 : 1,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  prefs.paged
-                                      ? '本章 ' +
-                                            (page + 1).toString() +
-                                            ' / ' +
-                                            pages.length.toString()
-                                      : '第 ' + (current + 1).toString() + ' 章',
-                                  style: label,
-                                ),
-                                Text(
-                                  '全书 ' + widget.book.progress.toString() + '%',
-                                  style: label,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      ),
                     ],
+                  )
+                else if (body == null)
+                  const Center(child: CircularProgressIndicator())
+                else
+                  ReaderViewport(
+                    controls,
+                    menu(context),
+                    Column(
+                      children: [
+                        if (prefs.header)
+                          readerLine(
+                            widget.book.title,
+                            '${widget.book.progress}%',
+                            prefs,
+                            true,
+                            controls,
+                          ),
+                        Expanded(child: LayoutBuilder(builder: textView)),
+                        if (prefs.footer)
+                          readerLine(
+                            sections[current].title,
+                            prefs.paged
+                                ? '${page + 1}/${pages.length}'
+                                : '$scrollPage/$scrollTotal',
+                            prefs,
+                            false,
+                            controls,
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

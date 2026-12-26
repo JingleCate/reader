@@ -108,9 +108,20 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                   Frost(
                     child: TextField(
                       controller: search,
+                      textAlignVertical: TextAlignVertical.center,
+                      maxLines: 1,
                       decoration: const InputDecoration(
                         hintText: '搜索章节',
-                        prefixIcon: Icon(Icons.search),
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          vertical: 14,
+                          horizontal: 14,
+                        ),
+                        prefixIconConstraints: BoxConstraints.tightFor(
+                          width: 48,
+                          height: 48,
+                        ),
+                        prefixIcon: Icon(Icons.search, size: 22),
                         border: InputBorder.none,
                       ),
                       onChanged: (_) {
@@ -158,6 +169,9 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                                           child: Text(
                                             header
                                                 ? sections[i].resource
+                                                : sections[i].title ==
+                                                      sections[i].resource
+                                                ? '卷扉页'
                                                 : sections[i].title,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,

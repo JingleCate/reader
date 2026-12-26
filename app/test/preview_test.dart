@@ -66,9 +66,13 @@ void main() {
     expect(next.books.single.anchor, 'utf8:10');
     next.close();
     final toc = await groupIndex((file.path, '', true));
-    expect(toc.first.title, '第一章 雨');
+    expect(toc.first.title, '第一卷 风');
+    expect(toc[1].title, '第一章 雨');
     expect(toc.first.resource, '第一卷 风');
-    expect(toc[1].title, '第二卷 夜');
+    expect(toc[2].title, '第二卷 夜');
+    expect(volumeOnly(toc[2].title, await readText(file.path, toc[2])), isTrue);
+    expect((await readText(file.path, toc[3])).trim(), '卷内正文');
+    expect(toc[2].end, toc[3].start);
     expect(await file.exists(), true);
   });
   test('提取中文书名与作者，忽略校对信息', () {
