@@ -10,7 +10,7 @@ import 'folders.dart';
 import 'main.dart' show themeMode;
 import 'appearance.dart';
 import 'update.dart';
-import 'epub_doc.dart' show coverImage;
+import 'epub_doc.dart' show coverImage, usableCover;
 
 import 'dart:io';
 
@@ -220,9 +220,18 @@ class _ShelfState extends State<Bookshelf> {
     b.title = info.name;
     b.author = info.author;
     db.edit(b);
+    await extractCover(b);
+  }
+
+  Future<void> extractCover(Book b) async {
     if (b.format == BookFormat.epub) {
       try {
         b.cover = await coverImage(db.file(b).path);
+        if (b.cover.isNotEmpty) {
+          final image = FileImage(File(b.cover));
+          await ResizeImage(image, width: 360).evict();
+          await ResizeImage(image, width: 32).evict();
+        }
         db.edit(b);
       } catch (_) {}
     }
@@ -235,8 +244,19 @@ class _ShelfState extends State<Bookshelf> {
     }
   }
 
+  Future<void> repairCovers() async {
+    for (final b in db.books.toList()) {
+      if (!mounted) return;
+      if (b.hidden || b.format != BookFormat.epub || db.source(b) != null)
+        continue;
+      if (await usableCover(b.cover)) continue;
+      if (!mounted) return;
+      await extractCover(b);
+      if (b.cover.isNotEmpty) refresh();
+    }
+  }
+
   int imported = 0, total = 0;
-  String? category;
   Future<void> pick(bool folder) async {
     if (busy) return;
     final link = db.importMode == '引用原文件';
@@ -267,9 +287,9 @@ class _ShelfState extends State<Bookshelf> {
       );
       if (!mounted) return;
       if (report.added + report.existing > 0) {
+        if (report.existing > 0) await repairCovers();
         root = '';
-        group = filter = '全部';
-        category = null;
+        group = '全部';
         query = '';
         search.clear();
         if (tab == 0) tab = 1;
@@ -320,6 +340,8 @@ class _ShelfState extends State<Bookshelf> {
     setState(() => busy = true);
     try {
       await db.prepare(b);
+      if (b.format == BookFormat.epub && !await usableCover(b.cover))
+        await extractCover(b);
     } catch (e) {
       busy = false;
       refresh();
@@ -363,59 +385,6 @@ class _ShelfState extends State<Bookshelf> {
     }
   }
 
-  List<String> get categories =>
-      db.books
-          .map((b) => b.category)
-          .where((s) => s.isNotEmpty)
-          .toSet()
-          .toList()
-        ..sort();
-
-  Future<void> setCategory(List<Book> rows) async {
-    var name = await choose('设置分组', [
-      '新建分组',
-      '未分组',
-      ...categories,
-    ], current: rows.first.category.isEmpty ? '未分组' : rows.first.category);
-    if (name == null || !mounted) return;
-    if (name == '新建分组') {
-      var value = '';
-      name = await showDialog<String>(
-        barrierColor: qiyeBarrier,
-        context: context,
-        builder: (ctx) => QiyeDialog(
-          title: const Text('新建分组'),
-          content: TextField(
-            autofocus: true,
-            maxLength: 24,
-            onChanged: (v) => value = v,
-            onSubmitted: (v) => Navigator.pop(ctx, v),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, value),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      );
-      if (name == null || !mounted) return;
-      name = name.trim();
-      if (name.isEmpty || ['新建分组', '未分组', '全部分组'].contains(name)) {
-        toast('请使用其他分组名');
-        return;
-      }
-    }
-    db.organize(rows, category: name == '未分组' ? '' : name);
-    selected.clear();
-    category = null;
-    refresh();
-  }
-
   Future<void> moveBooks(List<Book> rows) async {
     const create = '/新建文件夹';
     var target = await choose(
@@ -449,7 +418,6 @@ class _ShelfState extends State<Bookshelf> {
   Future<void> manage(String action) async {
     final rows = selected.toList();
     if (rows.isEmpty) return;
-    if (action == '分组') return setCategory(rows);
     if (action == '文件夹') return moveBooks(rows);
     if (action == '移除文件' || action == '移出书架') {
       final deleteCopy = action == '移除文件';
@@ -599,16 +567,7 @@ class _ShelfState extends State<Bookshelf> {
                             ),
                             const SizedBox(height: 18),
                             const Divider(),
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(f.FLucideIcons.tags),
-                              title: const Text('设置分组'),
-                              trailing: const Icon(f.FLucideIcons.chevronRight),
-                              subtitle: Text(
-                                b.category.isEmpty ? '未分组' : b.category,
-                              ),
-                              onTap: () => Navigator.pop(ctx, 'category'),
-                            ),
+
                             ListTile(
                               contentPadding: EdgeInsets.zero,
                               leading: const Icon(f.FLucideIcons.folder),
@@ -670,7 +629,6 @@ class _ShelfState extends State<Bookshelf> {
     );
     if (!mounted) return;
 
-    if (save == 'category') return setCategory([b]);
     if (save == 'move') return moveBooks([b]);
     if (save == 'read') {
       await read(b);
@@ -855,7 +813,7 @@ class _ShelfState extends State<Bookshelf> {
       : '${b.progress}%';
   late Folders folders = Folders(db);
   late int tab = db.pref('start', '阅读') == '书架' ? 1 : 0;
-  String root = '', filter = '全部';
+  String root = '';
   bool searching = false;
   Color get accent => Theme.of(context).brightness == Brightness.dark
       ? const Color(0xffededee)
@@ -864,6 +822,7 @@ class _ShelfState extends State<Bookshelf> {
   void initState() {
     super.initState();
     glassMode.value = db.pref('glass', '自动');
+    repairCovers();
     if (db.pref('start', '阅读') == '上次阅读')
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final b = db.books.where((b) => !b.hidden && b.updated > 0).firstOrNull;
@@ -910,7 +869,6 @@ class _ShelfState extends State<Bookshelf> {
                     '导入方式' => const Icon(f.FLucideIcons.settings2),
                     '导入书籍' => const Icon(f.FLucideIcons.files),
                     '扫描文件夹' => const Icon(f.FLucideIcons.folderSearch),
-                    '新建分组' => const Icon(f.FLucideIcons.plus),
                     '最近阅读' => const Icon(f.FLucideIcons.history),
                     '书名' => const Icon(f.FLucideIcons.type),
                     '格式' => const Icon(f.FLucideIcons.fileText),
@@ -1059,8 +1017,6 @@ class _ShelfState extends State<Bookshelf> {
                       child: InkWell(
                         onTap: () => setState(() {
                           root = p;
-                          filter = '全部';
-                          category = null;
                         }),
                         onLongPress: () => folderEditor(p),
                         child: Container(
@@ -1479,22 +1435,6 @@ class _ShelfState extends State<Bookshelf> {
       List<String> choices,
       String value,
     ) {
-      if (key == 'glass') {
-        final strength = glassStrength(value);
-        return item(
-          ic,
-          label,
-          strength == 0 ? '关闭' : '$strength%',
-          () => qiyeSheet<void>(
-            context: context,
-            title: label,
-            builder: (ctx) => SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
-              child: GlassStrengthControl((v) => option(key, choices, v)),
-            ),
-          ),
-        );
-      }
       return item(ic, label, value, () async {
         final result = await choose(label, choices, current: value);
         if (mounted && result != null && result != value)
@@ -1502,6 +1442,38 @@ class _ShelfState extends State<Bookshelf> {
       });
     }
 
+    Widget inlineChoice(
+      IconData icon,
+      String label,
+      String key,
+      List<String> values,
+      String current,
+    ) => Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 19, color: muted),
+              const SizedBox(width: 10),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          GlassTabs(
+            values,
+            math.max(0, values.indexOf(current)),
+            (i) => option(key, values, values[i]),
+          ),
+        ],
+      ),
+    );
     return ListView(
       key: const PageStorageKey('settings'),
       padding: EdgeInsets.fromLTRB(18, 16, 18, navSpace),
@@ -1509,22 +1481,24 @@ class _ShelfState extends State<Bookshelf> {
         section(
           label: const Text('外观与启动'),
           children: [
-            opt(f.FLucideIcons.palette, '应用外观', 'themeName', [
+            inlineChoice(f.FLucideIcons.palette, '应用外观', 'themeName', [
               '跟随系统',
               '浅色',
               '深色',
             ], db.pref('themeName', '跟随系统')),
-            opt(f.FLucideIcons.blend, '液态玻璃', 'glass', [
-              '自动',
-              '轻量',
-              '关闭',
-            ], db.pref('glass', '自动')),
-            opt(f.FLucideIcons.house, '启动页面', 'start', [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: GlassStrengthControl(
+                (v) => option('glass', [], v),
+                compact: true,
+              ),
+            ),
+            inlineChoice(f.FLucideIcons.house, '启动页面', 'start', [
               '阅读',
               '书架',
               '上次阅读',
             ], db.pref('start', '阅读')),
-            opt(f.FLucideIcons.layoutGrid, '书架布局', 'view', [
+            inlineChoice(f.FLucideIcons.layoutGrid, '书架布局', 'view', [
               '三列网格',
               '列表',
             ], grid ? '三列网格' : '列表'),
@@ -1650,8 +1624,6 @@ class _ShelfState extends State<Bookshelf> {
       }
       if (root.isNotEmpty) {
         root = parentOf(root);
-        filter = '全部';
-        category = null;
       }
     });
   }
@@ -1663,28 +1635,12 @@ class _ShelfState extends State<Bookshelf> {
     final hidden = group == '已移除';
     final inFolder = !hidden && !searching;
     final books = db.books.where((b) => !b.hidden).toList();
-    final folderCount = books
-        .where(
-          (b) =>
-              b.group == root && (category == null || b.category == category),
-        )
-        .length;
     final list = db.books
         .where(
           (b) =>
               b.hidden == hidden &&
               (!hidden || db.available(b)) &&
               (!inFolder || b.group == root) &&
-              (hidden ||
-                  searching ||
-                  category == null ||
-                  b.category == category) &&
-              (hidden ||
-                  searching ||
-                  filter == '全部' ||
-                  (filter == '未读' && b.updated == 0) ||
-                  (filter == '在读' && b.updated > 0 && b.progress < 100) ||
-                  (filter == '已读' && b.progress >= 100)) &&
               (b.title + ' ' + b.author).toLowerCase().contains(query),
         )
         .toList();
@@ -1771,7 +1727,6 @@ class _ShelfState extends State<Bookshelf> {
             ),
             const SizedBox(height: 7),
             SizedBox(
-              height: titleHeight,
               child: Text(
                 b.title,
                 maxLines: 2,
@@ -1784,7 +1739,7 @@ class _ShelfState extends State<Bookshelf> {
               ),
             ),
             SizedBox(
-              height: 40,
+              height: 34,
               child: Row(
                 children: [
                   Expanded(
@@ -1954,7 +1909,6 @@ class _ShelfState extends State<Bookshelf> {
                             if (hidden)
                               ('恢复', f.FLucideIcons.history)
                             else ...[
-                              ('分组', f.FLucideIcons.tags),
                               ('文件夹', f.FLucideIcons.folder),
                               ('移出书架', f.FLucideIcons.archive),
                             ],
@@ -2053,104 +2007,6 @@ class _ShelfState extends State<Bookshelf> {
                                     children: [
                                       if (!hidden && !searching) ...[
                                         folderGrid(books),
-                                        if (categories.isNotEmpty ||
-                                            category != null)
-                                          Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: TextButton.icon(
-                                              icon: const Icon(
-                                                f.FLucideIcons.tags,
-                                              ),
-                                              label: Text(
-                                                category == null
-                                                    ? '全部分组'
-                                                    : category!.isEmpty
-                                                    ? '未分组'
-                                                    : category!,
-                                              ),
-                                              onPressed: () async {
-                                                final value = await choose(
-                                                  '按分组查看',
-                                                  [
-                                                    '全部分组',
-                                                    '未分组',
-                                                    ...categories,
-                                                  ],
-                                                );
-                                                if (value != null && mounted)
-                                                  setState(
-                                                    () => category =
-                                                        value == '全部分组'
-                                                        ? null
-                                                        : value == '未分组'
-                                                        ? ''
-                                                        : value,
-                                                  );
-                                              },
-                                            ),
-                                          ),
-                                        Row(
-                                          children: [
-                                            Expanded(
-                                              child: SingleChildScrollView(
-                                                scrollDirection:
-                                                    Axis.horizontal,
-                                                child: Row(
-                                                  children: [
-                                                    for (final v in [
-                                                      '全部',
-                                                      '在读',
-                                                      '未读',
-                                                      '已读',
-                                                    ])
-                                                      TextButton(
-                                                        onPressed: () =>
-                                                            setState(
-                                                              () => filter = v,
-                                                            ),
-                                                        style: TextButton.styleFrom(
-                                                          minimumSize:
-                                                              const Size(
-                                                                54,
-                                                                38,
-                                                              ),
-                                                          backgroundColor:
-                                                              v == filter
-                                                              ? colors.onSurface
-                                                              : null,
-                                                          foregroundColor:
-                                                              v == filter
-                                                              ? colors.surface
-                                                              : colors
-                                                                    .onSurface,
-                                                        ),
-                                                        child: Text(
-                                                          v == '全部'
-                                                              ? '全部 $folderCount'
-                                                              : v,
-                                                        ),
-                                                      ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                            IconButton(
-                                              tooltip: '切换布局',
-                                              onPressed: () => setState(() {
-                                                grid = !grid;
-                                                db.prefer(
-                                                  'layout',
-                                                  grid ? 'grid' : 'list',
-                                                );
-                                              }),
-                                              icon: Icon(
-                                                grid
-                                                    ? f.FLucideIcons.list
-                                                    : f.FLucideIcons.layoutGrid,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
                                       ],
                                       if (list.isEmpty)
                                         Padding(

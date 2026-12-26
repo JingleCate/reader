@@ -12,6 +12,40 @@ import '../lib/pages.dart';
 import '../lib/pdf_screen.dart';
 
 void main() {
+  test('EPUB 封面声明指向 XHTML 时解析内嵌 SVG 图片', () async {
+    final dir = await Directory.systemTemp.createTemp('epub_cover');
+    addTearDown(() => dir.delete(recursive: true));
+    final zip = Archive();
+    void add(String path, String value) {
+      zip.addFile(ArchiveFile.bytes(path, utf8.encode(value)));
+    }
+
+    add(
+      'META-INF/container.xml',
+      '<container><rootfile full-path="OPS/book.opf"/></container>',
+    );
+    add(
+      'OPS/book.opf',
+      '<package><metadata><meta name="cover" content="a"/></metadata><manifest><item id="a" href="text/title.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+    );
+    add(
+      'OPS/text/title.xhtml',
+      '<svg><image xlink:href="../art/001.jpg"/></svg>',
+    );
+    final bytes = [255, 216, 255, 224, 255, 217];
+    zip.addFile(ArchiveFile.bytes('OPS/art/001.jpg', bytes));
+    final file = await File(
+      dir.path + '/test.epub',
+    ).writeAsBytes(ZipEncoder().encode(zip));
+    final cached = await File(
+      file.path + '.cover',
+    ).writeAsString('<html></html>');
+    expect(await usableCover(cached.path), false);
+    expect(await coverImage(file.path), cached.path);
+    expect(await cached.readAsBytes(), bytes);
+    expect(await usableCover(cached.path), true);
+  });
+
   testWidgets('分页在不同字号下连续且没有丢字', (tester) async {
     final text = '风过竹林。🌿\n' * 55;
     for (final size in [16.0, 24.0]) {

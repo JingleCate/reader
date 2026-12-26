@@ -118,10 +118,84 @@ Future<EpubIndex> publication(String file) => archiveRead(file, (a) {
   return (spine: spine, toc: toc, cover: cover);
 });
 
+// Older imports sometimes cached the XHTML cover document as an image.
+Future<bool> usableCover(String path) async {
+  if (path.isEmpty) return false;
+  try {
+    final bytes = await File(
+      path,
+    ).openRead(0, 128).fold<List<int>>([], (out, part) => out..addAll(part));
+    if (bytes.length < 4) return false;
+    return !utf8.decode(bytes, allowMalformed: true).trimLeft().startsWith('<');
+  } on FileSystemException {
+    return false;
+  }
+}
+
 Future<String> coverImage(String path) async {
-  final name = (await publication(path)).cover;
-  if (name.isEmpty) return '';
-  final bytes = await archiveRead(path, (a) => data(a, name));
+  final book = await publication(path);
+  final bytes = await archiveRead(path, (a) {
+    final raster = RegExp(
+      r'\.(jpe?g|png|webp|gif|bmp|avif)$',
+      caseSensitive: false,
+    );
+    final coverName = RegExp(
+      r'(^|[/_-])(cover|front|fengmian|封面)([-_0-9.]|$)',
+      caseSensitive: false,
+    );
+    final names = {
+      for (final f in a.files)
+        if (f.isFile) f.name.toLowerCase(): f.name,
+    };
+    final candidates = <String>{};
+    void add(String href) {
+      final resolved = names[href.split('#').first.toLowerCase()];
+      if (resolved != null) candidates.add(resolved);
+    }
+
+    add(book.cover);
+    for (final name in names.values.where(coverName.hasMatch)) {
+      if (raster.hasMatch(name)) add(name);
+    }
+    for (final page in {
+      book.cover,
+      ...book.spine.take(1),
+      ...names.values.where(coverName.hasMatch),
+    }) {
+      if (!RegExp(
+        r'\.(x?html?|svg)(#.*)?$',
+        caseSensitive: false,
+      ).hasMatch(page))
+        continue;
+      try {
+        final doc = html.parse(source(a, page.split('#').first));
+        for (final img in doc.querySelectorAll('img,image')) {
+          final src =
+              img.attributes['src'] ??
+              img.attributes['href'] ??
+              img.attributes.entries
+                  .where((e) => e.key.toString().endsWith('href'))
+                  .firstOrNull
+                  ?.value;
+          if (src != null) add(target(page, src));
+        }
+      } catch (_) {}
+    }
+    for (final name in candidates) {
+      final b = data(a, name);
+      if (b != null &&
+          b.length >= 4 &&
+          ((b[0] == 255 && b[1] == 216) ||
+              (b[0] == 137 && b[1] == 80) ||
+              (b[0] == 71 && b[1] == 73) ||
+              (b[0] == 82 && b[1] == 73) ||
+              (b[0] == 66 && b[1] == 77) ||
+              (b.length > 11 &&
+                  ascii.decode(b.sublist(4, 8), allowInvalid: true) == 'ftyp')))
+        return b;
+    }
+    return null;
+  });
   if (bytes == null) return '';
   return (await File('$path.cover').writeAsBytes(bytes)).path;
 }

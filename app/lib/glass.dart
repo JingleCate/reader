@@ -11,7 +11,8 @@ int glassStrength(String mode) => switch (mode) {
 };
 
 class GlassStrengthControl extends StatelessWidget {
-  const GlassStrengthControl(this.save, {super.key});
+  final bool compact;
+  const GlassStrengthControl(this.save, {super.key, this.compact = false});
   final ValueChanged<String> save;
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<String>(
@@ -31,7 +32,17 @@ class GlassStrengthControl extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(child: Text('玻璃强度')),
+              Expanded(
+                child: Text(
+                  compact ? '液态玻璃' : '玻璃强度',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (compact)
+                TextButton(
+                  onPressed: () => commit(75),
+                  child: const Text('恢复默认'),
+                ),
               Text(v == 0 ? '关闭' : '$v%'),
             ],
           ),
@@ -53,7 +64,8 @@ class GlassStrengthControl extends StatelessWidget {
                     onChangeEnd: commit,
                   ),
           ),
-          TextButton(onPressed: () => commit(75), child: const Text('恢复默认')),
+          if (!compact)
+            TextButton(onPressed: () => commit(75), child: const Text('恢复默认')),
         ],
       );
     },

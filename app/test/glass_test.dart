@@ -13,6 +13,32 @@ import '../lib/chapter_drawer.dart';
 import '../lib/reading.dart';
 
 void main() {
+  testWidgets('菜单开启时左右点击只关闭菜单，按钮仍可操作', (t) async {
+    int dismiss = 0, turns = 0, actions = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: ReaderViewport(
+          true,
+          Center(
+            child: TextButton(
+              onPressed: () => actions++,
+              child: const Text('排版'),
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => turns++,
+          ),
+          onDismiss: () => dismiss++,
+        ),
+      ),
+    );
+    await t.tapAt(const Offset(16, 200));
+    await t.tapAt(const Offset(780, 200));
+    await t.tap(find.text('排版'));
+    expect([dismiss, turns, actions], [2, 0, 1]);
+  });
+
   test('全局排版、纸张、手势和亮度在切书与重启后保持一致', () async {
     final dir = await Directory.systemTemp.createTemp('global_reader');
     addTearDown(() => dir.delete(recursive: true));
@@ -261,13 +287,12 @@ void main() {
     expect(t.getSize(bar).height, greaterThanOrEqualTo(48));
     await press(find.text('设置'));
     expect(find.text('液态玻璃'), findsOneWidget);
-    await press(find.text('应用外观'));
     expect(find.text('浅色'), findsOneWidget);
-    await press(find.byTooltip('关闭'));
-    await press(find.text('液态玻璃'));
-    expect(find.text('玻璃强度'), findsOneWidget);
-    expect(find.text('浅色'), findsNothing);
-    await press(find.byTooltip('关闭'));
+    await press(find.text('浅色'));
+    expect(db.pref('themeName', ''), '浅色');
+    expect(find.byType(BottomSheet), findsNothing);
+    await t.ensureVisible(find.text('字体与排版'));
+    await t.pumpAndSettle();
     await press(find.text('字体与排版'));
     expect(find.text('更多排版设置'), findsOneWidget);
     final buttons = find.byIcon(Icons.add);
@@ -303,13 +328,7 @@ void main() {
 
     await press(find.byTooltip('书籍详情'));
     expect(find.byType(TextFormField), findsNothing);
-    await t.ensureVisible(find.text('设置分组'));
-    await press(find.text('设置分组'));
-    await press(find.text('新建分组'));
-    await t.enterText(find.byType(TextField), '历史');
-    await press(find.text('保存'));
-    expect(db.books.single.category, '历史');
-    await press(find.byTooltip('书籍详情'));
+    expect(find.text('设置分组'), findsNothing);
     await t.ensureVisible(find.text('移动到文件夹'));
     await press(find.text('移动到文件夹'));
     await press(find.text('新建文件夹').last);
@@ -319,7 +338,7 @@ void main() {
     expect(db.books.single.group, '小说');
     expect(find.byTooltip('书籍详情'), findsNothing);
     await press(find.text('小说'));
-    expect(db.books.single.category, '历史');
+
     await press(find.byTooltip('书籍详情'));
     await press(find.text('编辑'));
     expect(find.byType(TextFormField), findsNWidgets(3));

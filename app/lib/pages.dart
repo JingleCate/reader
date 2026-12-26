@@ -2,17 +2,27 @@ import 'package:flutter/material.dart';
 
 // Keep the exact UTF-16 offsets used for anchors and page breaks.
 TextSpan bodySpan(String text, TextStyle style, double gap) {
-  if (gap <= 0 || !text.contains('\n\u200b\n'))
-    return TextSpan(text: text, style: style);
   final spans = <TextSpan>[];
   int start = 0;
-  for (final m in '\n\u200b\n'.allMatches(text)) {
-    spans.add(TextSpan(text: text.substring(start, m.start + 1)));
+  // Non-space glyphs retain their advance under Android paragraph justification.
+  // Match the three UTF-16 units in DisplayText so pagination and anchors agree.
+  for (final m in RegExp('\u2060　　|\u200b\n').allMatches(text)) {
+    final indent = m[0] == '\u2060　　';
+    if (!indent && (gap <= 0 || m.start == 0 || text[m.start - 1] != '\n'))
+      continue;
+    if (m.start > start)
+      spans.add(TextSpan(text: text.substring(start, m.start)));
     spans.add(
-      TextSpan(
-        text: '\u200b\n',
-        style: TextStyle(fontSize: gap, height: 1, letterSpacing: 0),
-      ),
+      indent
+          ? const TextSpan(
+              text: '田\u2060田',
+              semanticsLabel: '　　',
+              style: TextStyle(color: Colors.transparent, letterSpacing: 0),
+            )
+          : TextSpan(
+              text: '\u200b\n',
+              style: TextStyle(fontSize: gap, height: 1, letterSpacing: 0),
+            ),
     );
     start = m.end;
   }

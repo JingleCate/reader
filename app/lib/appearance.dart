@@ -1,3 +1,4 @@
+import 'pages.dart' show bodySpan;
 import 'glass.dart';
 
 import 'dart:io';
@@ -34,7 +35,7 @@ class Appearance {
       margin = number('margin', 20),
       light = number('brightness', -1);
   late String font = db.pref('face', '系统');
-  late bool indent = db.pref('indent', '0') == '1',
+  late bool indent = db.pref('indent', '1') == '1',
       bold = db.pref('bold', '0') == '1',
       header = db.pref('header', '1') == '1',
       footer = db.pref('footer', '1') == '1';
@@ -228,7 +229,8 @@ class Appearance {
                         margin = 20;
                         vertical = 16;
                         spacing = .5;
-                        indent = bold = false;
+                        indent = true;
+                        bold = false;
                         gap = 0;
                         header = footer = true;
                         font = '系统';
@@ -251,9 +253,12 @@ class Appearance {
                         ].indexed)
                           Padding(
                             padding: EdgeInsets.only(top: i == 0 ? 0 : gap),
-                            child: Text(
-                              (indent ? '\u2060　　' : '') + line,
-                              style: style,
+                            child: Text.rich(
+                              bodySpan(
+                                (indent ? '\u2060　　' : '') + line,
+                                style,
+                                gap,
+                              ),
                               textAlign: alignment,
                             ),
                           ),

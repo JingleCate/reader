@@ -1297,6 +1297,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                           ),
                       ],
                     ),
+                    onDismiss: () => setState(() => controls = false),
                   ),
               ],
             ),
@@ -1333,12 +1334,26 @@ class _BookSliderState extends State<BookSlider> {
 class ReaderViewport extends StatelessWidget {
   final bool controls;
   final Widget menu, body;
-  const ReaderViewport(this.controls, this.menu, this.body, {super.key});
+  final VoidCallback? onDismiss;
+  const ReaderViewport(
+    this.controls,
+    this.menu,
+    this.body, {
+    this.onDismiss,
+    super.key,
+  });
   @override
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
       body,
+      if (controls)
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onDismiss,
+          ),
+        ),
       Positioned.fill(
         child: IgnorePointer(
           ignoring: !controls,
