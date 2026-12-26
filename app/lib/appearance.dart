@@ -1,3 +1,4 @@
+import 'package:forui/forui.dart' as f;
 import 'pages.dart' show bodySpan;
 import 'glass.dart';
 
@@ -36,9 +37,15 @@ class Appearance {
       light = number('brightness', -1);
   late String font = db.pref('face', '系统');
   late bool indent = db.pref('indent', '1') == '1',
-      bold = db.pref('bold', '0') == '1',
       header = db.pref('header', '1') == '1',
       footer = db.pref('footer', '1') == '1';
+  late int weight =
+      (number('weight', db.pref('bold', '0') == '1' ? 600 : 400) / 100)
+          .round()
+          .clamp(3, 8) *
+      100;
+  bool get bold => weight >= 600;
+  set bold(bool value) => weight = value ? 600 : 400;
   late double vertical = number('vertical', 16);
   late double gap = number(
     'paragraphGap',
@@ -76,7 +83,7 @@ class Appearance {
       : font;
   TextStyle get style => TextStyle(
     fontFamily: family,
-    fontWeight: bold ? FontWeight.w600 : FontWeight.normal,
+    fontWeight: FontWeight.values[weight ~/ 100 - 1],
     fontSize: size,
     height: line,
     letterSpacing: spacing,
@@ -102,7 +109,7 @@ class Appearance {
     final settings = {
       'indent': indent ? 1 : 0,
       'paragraphGap': gap,
-      'bold': bold ? 1 : 0,
+      'weight': weight,
 
       'vertical': vertical,
       'header': header ? 1 : 0,
@@ -147,8 +154,13 @@ class Appearance {
     return (x < .33 ? -1 : 1) * (zone == '左进右退' ? -1 : 1);
   }
 
-  Future<void> settings(BuildContext context, VoidCallback preview) async {
+  Future<void> settings(
+    BuildContext context,
+    VoidCallback preview, {
+    bool reading = true,
+  }) async {
     await qiyeSheet<void>(
+      barrierColor: reading ? qiyeBarrier : settingsBarrier,
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
@@ -167,7 +179,7 @@ class Appearance {
             ValueChanged<double> change,
           ) => Row(
             children: [
-              Text(title),
+              SizedBox(width: 64, child: Text(title)),
               Expanded(
                 child: Slider(
                   value: value.clamp(min, max).toDouble(),
@@ -267,11 +279,19 @@ class Appearance {
                   ),
                 ),
                 range('段间距', gap, 0, 32, 32, (v) => gap = v),
+                range(
+                  '字重',
+                  weight.toDouble(),
+                  300,
+                  800,
+                  5,
+                  (v) => weight = v.round(),
+                ),
                 range('字距', spacing, 0, 3, 12, (v) => spacing = v),
                 range('上下留白', vertical, 4, 36, 16, (v) => vertical = v),
                 for (final item in <(String, bool, ValueChanged<bool>)>[
                   ('首行缩进两字', indent, (v) => indent = v),
-                  ('加粗正文', bold, (v) => bold = v),
+
                   ('显示页眉', header, (v) => header = v),
                   ('显示页脚', footer, (v) => footer = v),
                 ])
@@ -333,7 +353,7 @@ class Appearance {
       elevation: 0,
       useSafeArea: true,
       isScrollControlled: true,
-      barrierColor: qiyeBarrier,
+      barrierColor: reading ? qiyeBarrier : settingsBarrier,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, rebuild) {
           void apply(VoidCallback fn) {
@@ -372,7 +392,7 @@ class Appearance {
                       children: [
                         IconButton(
                           onPressed: value <= low ? null : () => move(-1),
-                          icon: const Icon(Icons.remove, size: 18),
+                          icon: const Icon(f.FLucideIcons.minus, size: 18),
                         ),
                         SizedBox(
                           width: 58,
@@ -383,7 +403,7 @@ class Appearance {
                         ),
                         IconButton(
                           onPressed: value >= high ? null : () => move(1),
-                          icon: const Icon(Icons.add, size: 18),
+                          icon: const Icon(f.FLucideIcons.plus, size: 18),
                         ),
                       ],
                     ),
@@ -479,13 +499,13 @@ class Appearance {
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('更多排版设置'),
-                          trailing: const Icon(Icons.chevron_right),
+                          trailing: const Icon(f.FLucideIcons.chevronRight),
                           onTap: () => Navigator.pop(ctx, true),
                         ),
                       ] else if (lightPanel) ...[
                         Row(
                           children: [
-                            const Icon(Icons.brightness_low_outlined),
+                            const Icon(f.FLucideIcons.sunDim),
                             Expanded(
                               child: Slider(
                                 value: light < 0 ? .5 : light,
@@ -500,7 +520,7 @@ class Appearance {
                                 onChangeEnd: (_) => save(),
                               ),
                             ),
-                            const Icon(Icons.brightness_high_outlined),
+                            const Icon(f.FLucideIcons.sun),
                           ],
                         ),
                         SwitchListTile(
@@ -523,7 +543,10 @@ class Appearance {
                                       CircleAvatar(
                                         backgroundColor: Color(papers[i]),
                                         child: theme == i
-                                            ? Icon(Icons.check, color: ink)
+                                            ? Icon(
+                                                f.FLucideIcons.check,
+                                                color: ink,
+                                              )
                                             : null,
                                       ),
                                       const SizedBox(height: 6),
@@ -566,7 +589,8 @@ class Appearance {
       ),
     );
     save();
-    if (advanced == true && context.mounted) await settings(context, preview);
+    if (advanced == true && context.mounted)
+      await settings(context, preview, reading: reading);
   }
 }
 

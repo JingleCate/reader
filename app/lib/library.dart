@@ -217,10 +217,15 @@ class Library {
     'UPDATE books SET title=?,details=? WHERE id=?',
     [b.title, jsonEncode(b.details()), b.id],
   );
-  void saveFolders(Set<String> paths, Map<Book, String> changes) {
+  void saveFolders(
+    Set<String> paths,
+    Map<Book, String> changes,
+    Map<String, int> colors,
+  ) {
     _db.execute('BEGIN IMMEDIATE');
     try {
       prefer('folders', jsonEncode(paths.toList()));
+      prefer('folderColors', jsonEncode(colors));
       for (final e in changes.entries) {
         _db.execute('UPDATE books SET details=? WHERE id=?', [
           jsonEncode({...e.key.details(), 'group': e.value}),

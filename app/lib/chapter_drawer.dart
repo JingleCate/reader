@@ -1,3 +1,4 @@
+import 'package:forui/forui.dart' as f;
 import 'package:flutter/material.dart';
 
 import 'glass.dart';
@@ -16,6 +17,7 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
   final search = TextEditingController();
   final scroll = ScrollController();
   final expanded = <int>{};
+  final labels = <String>[];
   final groups = <int>[];
   bool reverse = false;
   int target = 0;
@@ -23,9 +25,20 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
   void initState() {
     super.initState();
     for (int i = 0; i < widget.sections.length; i++) {
-      if (i == 0 ||
-          widget.sections[i].resource != widget.sections[i - 1].resource)
-        groups.add(i);
+      final s = widget.sections[i];
+      final label = s.resource.isNotEmpty
+          ? s.resource
+          : volumeHeading.hasMatch(s.title)
+          ? s.title
+          : i > 0 && widget.sections[i - 1].resource.isEmpty
+          ? labels.last
+          : '';
+      labels.add(label);
+      if (label.isNotEmpty &&
+          s.resource.isEmpty &&
+          (i == 0 || label != labels[i - 1]))
+        expanded.add(i);
+      if (i == 0 || label != labels[i - 1]) groups.add(i);
     }
     groups.add(widget.sections.length);
     locate();
@@ -54,11 +67,12 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
   @override
   Widget build(BuildContext context) {
     final query = search.text.trim().toLowerCase();
+    final currentGroup = groups.lastWhere((v) => v <= widget.current);
     final rows = <(int, bool)>[];
     final sections = widget.sections;
     for (int n = 0; n < groups.length - 1; n++) {
       final g = reverse ? groups.length - 2 - n : n;
-      final start = groups[g], name = sections[start].resource;
+      final start = groups[g], name = labels[start];
       final matches = [
         for (int i = start; i < groups[g + 1]; i++)
           if (query.isEmpty ||
@@ -73,6 +87,7 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
       }
     }
     target = rows.indexOf((widget.current, false));
+    if (target < 0) target = rows.indexOf((currentGroup, true));
     final colors = Theme.of(context).colorScheme;
     return Align(
       alignment: Alignment.centerLeft,
@@ -102,7 +117,7 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                     trailing: IconButton(
                       tooltip: '关闭',
                       onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close),
+                      icon: const Icon(f.FLucideIcons.x),
                     ),
                   ),
                   Frost(
@@ -121,7 +136,7 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                           width: 48,
                           height: 48,
                         ),
-                        prefixIcon: Icon(Icons.search, size: 22),
+                        prefixIcon: Icon(f.FLucideIcons.search, size: 22),
                         border: InputBorder.none,
                       ),
                       onChanged: (_) {
@@ -143,7 +158,8 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                             itemBuilder: (ctx, k) {
                               final (i, header) = rows[k];
                               final selected = !header && i == widget.current;
-                              final open = expanded.contains(i);
+                              final open =
+                                  query.isNotEmpty || expanded.contains(i);
                               return Material(
                                 color: selected
                                     ? colors.primary.withValues(alpha: .12)
@@ -168,9 +184,8 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                                         Expanded(
                                           child: Text(
                                             header
-                                                ? sections[i].resource
-                                                : sections[i].title ==
-                                                      sections[i].resource
+                                                ? labels[i]
+                                                : sections[i].title == labels[i]
                                                 ? '卷扉页'
                                                 : sections[i].title,
                                             maxLines: 1,
@@ -187,15 +202,15 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                                         ),
                                         if (selected)
                                           Icon(
-                                            Icons.menu_book_outlined,
+                                            f.FLucideIcons.bookOpen,
                                             size: 17,
                                             color: colors.primary,
                                           ),
                                         if (header && query.isEmpty)
                                           Icon(
                                             open
-                                                ? Icons.expand_more
-                                                : Icons.chevron_right,
+                                                ? f.FLucideIcons.chevronDown
+                                                : f.FLucideIcons.chevronRight,
                                             size: 18,
                                           ),
                                       ],
@@ -219,6 +234,32 @@ class _ChapterDrawerState extends State<ChapterDrawer> {
                             },
                             child: const Text('当前章节'),
                           ),
+                          if (query.isEmpty && labels[currentGroup].isNotEmpty)
+                            TextButton(
+                              onPressed: () {
+                                if (!expanded.contains(currentGroup)) {
+                                  setState(locate);
+                                  return;
+                                }
+                                setState(() => expanded.remove(currentGroup));
+                                WidgetsBinding.instance.addPostFrameCallback((
+                                  _,
+                                ) {
+                                  if (scroll.hasClients)
+                                    scroll.jumpTo(
+                                      (target * 48.0).clamp(
+                                        0.0,
+                                        scroll.position.maxScrollExtent,
+                                      ),
+                                    );
+                                });
+                              },
+                              child: Text(
+                                expanded.contains(currentGroup)
+                                    ? '收起本卷'
+                                    : '展开本卷',
+                              ),
+                            ),
                           TextButton(
                             onPressed: () {
                               if (scroll.hasClients) scroll.jumpTo(0);

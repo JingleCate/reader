@@ -331,7 +331,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                         hintText: '搜索全书，最多显示 200 处',
                         suffixIcon: IconButton(
                           onPressed: run,
-                          icon: const Icon(Icons.search_rounded),
+                          icon: const Icon(f.FLucideIcons.search),
                         ),
                       ),
                     ),
@@ -610,6 +610,29 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     });
   }
 
+  TextSpan scrollText(int i, TextStyle style) {
+    final data = display(i).text;
+    final end = data.indexOf('\n');
+    if (end <= 0 ||
+        data.substring(0, end).replaceAll('\u2060', '').trim() !=
+            sections[i].title.trim())
+      return bodySpan(data, style, prefs.gap);
+    return TextSpan(
+      style: style,
+      children: [
+        TextSpan(
+          text: data.substring(0, end),
+          style: style.copyWith(
+            fontSize: style.fontSize! + 5,
+            fontWeight: FontWeight.w700,
+            height: 2.2,
+          ),
+        ),
+        bodySpan(data.substring(end), style, prefs.gap),
+      ],
+    );
+  }
+
   Widget continuous(TextStyle style, double height) {
     int first = origin, last = origin;
     while (cache.containsKey(first - 1)) {
@@ -626,7 +649,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         padding: EdgeInsets.symmetric(
           horizontal: prefs.margin,
           vertical: prefs.vertical,
-        ),
+        ).copyWith(bottom: volume ? prefs.vertical : prefs.vertical + 36),
         child: volume
             ? SizedBox(
                 height: (height - 2 * prefs.vertical).clamp(
@@ -643,7 +666,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                 ),
               )
             : Text.rich(
-                bodySpan(display(i).text, style, prefs.gap),
+                scrollText(i, style),
                 textAlign: prefs.alignment,
                 key: key,
               ),
@@ -1142,7 +1165,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                                       ? () => showSection(current - 1)
                                       : null,
                                   tooltip: '上一章',
-                                  icon: const Icon(Icons.chevron_left),
+                                  icon: const Icon(f.FLucideIcons.chevronLeft),
                                 ),
                                 Expanded(
                                   child: BookSlider(widget.book.progress, (
@@ -1169,7 +1192,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                                       ? () => showSection(current + 1)
                                       : null,
                                   tooltip: '下一章',
-                                  icon: const Icon(Icons.chevron_right),
+                                  icon: const Icon(f.FLucideIcons.chevronRight),
                                 ),
                               ],
                             ),

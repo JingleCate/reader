@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' as f;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lg;
@@ -39,9 +40,10 @@ class GlassStrengthControl extends StatelessWidget {
                 ),
               ),
               if (compact)
-                TextButton(
+                IconButton(
+                  tooltip: '恢复默认',
                   onPressed: () => commit(75),
-                  child: const Text('恢复默认'),
+                  icon: const Icon(f.FLucideIcons.rotateCcw, size: 18),
                 ),
               Text(v == 0 ? '关闭' : '$v%'),
             ],
@@ -92,10 +94,11 @@ class Frost extends StatelessWidget {
     required this.child,
     this.radius = 26,
     this.platformView = false,
+    this.shadow = true,
   });
   final Widget child;
   final double radius;
-  final bool platformView;
+  final bool platformView, shadow;
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<String>(
     valueListenable: glassMode,
@@ -110,13 +113,15 @@ class Frost extends StatelessWidget {
       return DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: corners,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: dark ? .22 : .10),
-              blurRadius: 18,
-              offset: const Offset(0, 5),
-            ),
-          ],
+          boxShadow: !shadow
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? .22 : .10),
+                    blurRadius: 18,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
         ),
         child: solid
             ? Material(
@@ -200,7 +205,7 @@ class GlassTabs extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: nav
                         ? Color.alphaBlend(
-                            colors.primary.withValues(alpha: .18),
+                            colors.primary.withValues(alpha: .12),
                             colors.surface,
                           )
                         : colors.surface,
@@ -226,7 +231,12 @@ class GlassTabs extends StatelessWidget {
                       button: true,
                       child: InkWell(
                         customBorder: const StadiumBorder(),
-                        onTap: () => select(i),
+                        onTap: () {
+                          if (i != index) {
+                            HapticFeedback.selectionClick();
+                            select(i);
+                          }
+                        },
                         child: Center(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -324,11 +334,13 @@ class ReaderBar extends StatelessWidget {
 }
 
 /// Shared surface for choices, reading tools and long scrollable panels.
+const settingsBarrier = Color(0x29000000);
 const qiyeBarrier = Color(0x10000000);
 Future<T?> qiyeSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   String? title,
+  Color barrierColor = qiyeBarrier,
   bool platformView = false,
 }) => showModalBottomSheet<T>(
   context: context,
@@ -337,7 +349,7 @@ Future<T?> qiyeSheet<T>({
   backgroundColor: Colors.transparent,
   elevation: 0,
   showDragHandle: false,
-  barrierColor: qiyeBarrier,
+  barrierColor: barrierColor,
   builder: (ctx) => Padding(
     padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
     child: SafeArea(

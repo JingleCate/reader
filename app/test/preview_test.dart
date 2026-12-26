@@ -50,7 +50,7 @@ void main() {
     await db.mark(b, 'utf8:10');
     final folders = Folders(db)
       ..create('', '小说')
-      ..create('小说', '历史');
+      ..create('小说', '历史', color: 3);
     final p = folders.children('小说').single;
     db.organize([b], group: p);
     expect(() => folders.create(p, '第三层'), throwsFormatException);
@@ -63,6 +63,7 @@ void main() {
     final next = Library(dir);
     await next.load();
     expect(Folders(next).children(''), ['历史']);
+    expect(Folders(next).colorOf('历史'), 3);
     expect(next.books.single.anchor, 'utf8:10');
     next.close();
     final toc = await groupIndex((file.path, '', true));

@@ -287,15 +287,25 @@ void main() {
     expect(t.getSize(bar).height, greaterThanOrEqualTo(48));
     await press(find.text('设置'));
     expect(find.text('液态玻璃'), findsOneWidget);
+    expect(
+      t.getTopLeft(find.text('液态玻璃')).dy,
+      greaterThan(t.getTopLeft(find.text('书架布局')).dy),
+    );
     expect(find.text('浅色'), findsOneWidget);
     await press(find.text('浅色'));
     expect(db.pref('themeName', ''), '浅色');
     expect(find.byType(BottomSheet), findsNothing);
+    await press(find.text('继续阅读'));
+    expect(db.pref('start', ''), '上次阅读');
+    await press(find.text('列表'));
+    expect(db.pref('layout', ''), 'list');
+    await press(find.text('三列网格'));
+    expect(db.pref('layout', ''), 'grid');
     await t.ensureVisible(find.text('字体与排版'));
     await t.pumpAndSettle();
     await press(find.text('字体与排版'));
     expect(find.text('更多排版设置'), findsOneWidget);
-    final buttons = find.byIcon(Icons.add);
+    final buttons = find.byIcon(f.FLucideIcons.plus);
     expect(buttons, findsNWidgets(3));
     for (int i = 1; i < 3; i++) {
       expect(
@@ -309,6 +319,7 @@ void main() {
     await press(find.text('字体与排版'));
     await press(find.text('更多排版设置'));
     expect(find.text('段间距'), findsOneWidget);
+    expect(find.text('字重'), findsOneWidget);
     for (final title in ['亮度', '翻页', '点击区域', '两端对齐', '段间空一行']) {
       expect(find.text(title), findsNothing);
     }
@@ -326,20 +337,24 @@ void main() {
     expect(find.text('全部书籍'), findsNothing);
     expect(find.text('新建文件夹'), findsOneWidget);
 
-    await press(find.byTooltip('书籍详情'));
+    await t.longPress(find.byType(Cover).first);
+    await t.pumpAndSettle();
+    await press(find.text('详情'));
     expect(find.byType(TextFormField), findsNothing);
     expect(find.text('设置分组'), findsNothing);
     await t.ensureVisible(find.text('移动到文件夹'));
     await press(find.text('移动到文件夹'));
     await press(find.text('新建文件夹').last);
-    await press(find.text('根目录'));
+    await press(find.text('根目录').last);
     await t.enterText(find.byType(TextField), '小说');
     await press(find.text('保存'));
     expect(db.books.single.group, '小说');
     expect(find.byTooltip('书籍详情'), findsNothing);
     await press(find.text('小说'));
 
-    await press(find.byTooltip('书籍详情'));
+    await t.longPress(find.byType(Cover).first);
+    await t.pumpAndSettle();
+    await press(find.text('详情'));
     await press(find.text('编辑'));
     expect(find.byType(TextFormField), findsNWidgets(3));
     await t.enterText(find.byType(TextFormField).first, '渡口');
@@ -392,8 +407,12 @@ void main() {
     await t.pumpAndSettle();
     expect(t.getRect(covers.first), rect);
     expect(find.text('已选 1 本'), findsOneWidget);
+    expect(find.text('详情'), findsOneWidget);
+    expect(find.text('未读'), findsNothing);
+    expect(find.text('刚开始'), findsNothing);
     await press(find.text('全选'));
-    await press(find.text('移出书架'));
+    expect(find.text('移出书架'), findsNothing);
+    await press(find.text('移除文件'));
     await press(find.text('确认移除'));
     expect(
       db.books.every((b) => b.hidden && b.updated == 0 && b.anchor.isEmpty),

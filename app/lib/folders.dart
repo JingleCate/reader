@@ -13,7 +13,10 @@ bool inside(String path, String root) =>
 class Folders {
   final Library db;
   late Set<String> paths;
+  late Map<String, int> colors;
+  int colorOf(String p) => (colors[p] ?? 0).clamp(0, 5);
   Folders(this.db) {
+    colors = Map<String, int>.from(jsonDecode(db.pref('folderColors', '{}')));
     paths = {
       ...List<String>.from(jsonDecode(db.pref('folders', '[]'))),
       for (final b in db.books)
@@ -31,14 +34,18 @@ class Folders {
     return root.isEmpty ? name.trim() : root + sep + name.trim();
   }
 
-  void create(String root, String name) {
+  void create(String root, String name, {int color = 0}) {
     final p = pathFor(root, name);
     if (paths.contains(p)) throw const FormatException('已有同名文件夹');
-    commit({...paths, p}, {});
+    commit({...paths, p}, {}, {...colors, p: color});
   }
 
-  void change(String from, {String? to}) {
-    if (!paths.contains(from) || from == to) return;
+  void change(String from, {String? to, int? color}) {
+    if (!paths.contains(from)) return;
+    if (from == to) {
+      if (color != null) commit(paths, {}, {...colors, from: color});
+      return;
+    }
     final mapping = <String, String>{from: to ?? parentOf(from)};
     if (to != null &&
         (inside(to, from) || pathFor(parentOf(to), leaf(to)) != to))
@@ -53,14 +60,26 @@ class Folders {
       if (e.key == from && to == null) continue;
       if (!next.add(e.value)) throw const FormatException('目标位置已有同名文件夹');
     }
-    commit(next, mapping);
+    final updated = {...colors}..removeWhere((k, v) => mapping.containsKey(k));
+    for (final e in mapping.entries) {
+      if (e.key == from && to == null) continue;
+      updated[e.value] = e.key == from && color != null
+          ? color
+          : colorOf(e.key);
+    }
+    commit(next, mapping, updated);
   }
 
-  void commit(Set<String> next, Map<String, String> mapping) {
+  void commit(
+    Set<String> next,
+    Map<String, String> mapping,
+    Map<String, int> updated,
+  ) {
     db.saveFolders(next, {
       for (final b in db.books)
         if (mapping.containsKey(b.group)) b: mapping[b.group]!,
-    });
+    }, updated);
+    colors = updated;
     paths = next;
   }
 }

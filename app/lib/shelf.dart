@@ -23,6 +23,14 @@ import 'content.dart';
 import 'reading.dart';
 import 'reader_sync.dart';
 
+const folderColors = [
+  Color(0xff596474),
+  Color(0xff18725a),
+  Color(0xffa66723),
+  Color(0xff5079aa),
+  Color(0xff75559d),
+  Color(0xffa64b60),
+];
 const files = MethodChannel('qiye/files');
 const inks = [
   Color(0xff21544b),
@@ -30,18 +38,62 @@ const inks = [
   Color(0xff35536d),
   Color(0xff5a4967),
   Color(0xff686036),
+  Color(0xff713647),
+  Color(0xff294366),
+  Color(0xff32666c),
+  Color(0xff534633),
 ];
 Color ink(Book b) =>
     inks[int.parse(b.id.substring(0, 2), radix: 16) % inks.length];
 
-class _Mountains extends CustomPainter {
+class _CoverArt extends CustomPainter {
   final int seed;
-  _Mountains(this.seed);
+  _CoverArt(this.seed);
   @override
   void paint(Canvas c, Size size) {
     c.save();
     c.scale(size.width / 110, size.height / 158);
     final brush = Paint()..color = const Color(0xfffce0a4);
+    c.clipRect(const Rect.fromLTWH(0, 0, 110, 158));
+    if (seed % 3 == 1) {
+      c.drawCircle(const Offset(54, 105), 23, brush);
+      brush.color = const Color(0xff162738);
+      c.drawRect(const Rect.fromLTWH(0, 107, 110, 51), brush);
+      brush
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3;
+      for (int j = 0; j < 10; j++) {
+        brush.color = j.isEven
+            ? const Color(0x99e8ca8b)
+            : const Color(0x8879b1b3);
+        final x = 53 + math.sin(j * 3.7) * 7;
+        c.drawLine(
+          Offset(x - 18 + j, 110 + j * 4),
+          Offset(x + 18 - j, 110 + j * 4),
+          brush,
+        );
+      }
+      c.restore();
+      return;
+    }
+    if (seed % 3 == 2) {
+      brush
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1;
+      for (int j = 0; j < 16; j++) {
+        brush.color = const Color(0xffefd5a5).withValues(alpha: .8 - j * .035);
+        c.drawCircle(const Offset(85, 153), 18 + j * 4.6, brush);
+        c.drawCircle(const Offset(2, 170), 20 + j * 4.1, brush);
+      }
+      brush.style = PaintingStyle.fill;
+      c.drawCircle(
+        const Offset(22, 90),
+        6,
+        brush..color = const Color(0xffffdfaa),
+      );
+      c.restore();
+      return;
+    }
     c.drawCircle(Offset(seed.isEven ? 82 : 28, 88), 14, brush);
     for (int j = 0; j < 4; j++) {
       final line = Path()..moveTo(0, 158);
@@ -65,7 +117,7 @@ class _Mountains extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Mountains old) => old.seed != seed;
+  bool shouldRepaint(_CoverArt old) => old.seed != seed;
 }
 
 class Cover extends StatelessWidget {
@@ -79,7 +131,7 @@ class Cover extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           CustomPaint(
-            painter: _Mountains(int.parse(b.id.substring(0, 2), radix: 16)),
+            painter: _CoverArt(int.parse(b.id.substring(2, 4), radix: 16)),
           ),
           Align(
             alignment: const Alignment(0, -.72),
@@ -171,7 +223,7 @@ class Bookshelf extends StatefulWidget {
 
 class _ShelfState extends State<Bookshelf> {
   Library get db => widget.db;
-  String query = '', group = '全部';
+  String query = '';
   final selected = <Book>{};
   late bool grid = db.pref('layout', 'grid') == 'grid';
   late String sort = db.pref('sort', '最近阅读');
@@ -289,7 +341,7 @@ class _ShelfState extends State<Bookshelf> {
       if (report.added + report.existing > 0) {
         if (report.existing > 0) await repairCovers();
         root = '';
-        group = '全部';
+
         query = '';
         search.clear();
         if (tab == 0) tab = 1;
@@ -387,11 +439,99 @@ class _ShelfState extends State<Bookshelf> {
 
   Future<void> moveBooks(List<Book> rows) async {
     const create = '/新建文件夹';
-    var target = await choose(
-      '移动到文件夹',
-      [create, ...destinations()],
-      path: true,
-      current: rows.first.group,
+    final tree = folders;
+    final closed = <String>{};
+    final current = rows.map((b) => b.group).toSet();
+    var target = await qiyeSheet<String>(
+      context: context,
+      title: '移动到文件夹',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) {
+          Widget node(String p, int level) {
+            final children = tree.children(p);
+            final active = current.length == 1 && current.contains(p);
+            final open = !closed.contains(p);
+            return Column(
+              children: [
+                Material(
+                  color: active
+                      ? Theme.of(
+                          ctx,
+                        ).colorScheme.onSurface.withValues(alpha: .065)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(14),
+                  child: Row(
+                    children: [
+                      SizedBox(width: level * 23.0),
+                      if (children.isNotEmpty)
+                        IconButton(
+                          tooltip: open ? '收起' : '展开',
+                          onPressed: () => update(() {
+                            if (!closed.remove(p)) closed.add(p);
+                          }),
+                          icon: Icon(
+                            open
+                                ? f.FLucideIcons.chevronDown
+                                : f.FLucideIcons.chevronRight,
+                            size: 19,
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 48),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => Navigator.pop(ctx, p),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  p.isEmpty
+                                      ? f.FLucideIcons.house
+                                      : f.FLucideIcons.folder,
+                                  color: p.isEmpty
+                                      ? null
+                                      : folderColors[folders.colorOf(p)],
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(p.isEmpty ? '根目录' : leaf(p)),
+                                ),
+                                if (active)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 16),
+                                    child: Icon(f.FLucideIcons.check, size: 19),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (open)
+                  for (final c in children) node(c, level + 1),
+              ],
+            );
+          }
+
+          return ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+            children: [
+              node('', 0),
+              const Divider(),
+              TextButton.icon(
+                onPressed: () => Navigator.pop(ctx, create),
+                icon: const Icon(f.FLucideIcons.folderPlus, size: 19),
+                label: const Text('新建文件夹'),
+              ),
+            ],
+          );
+        },
+      ),
     );
     if (target == null || !mounted) return;
     if (target == create) {
@@ -413,28 +553,24 @@ class _ShelfState extends State<Bookshelf> {
   }
 
   void toggle(Book b) => setState(() {
+    HapticFeedback.selectionClick();
     if (!selected.add(b)) selected.remove(b);
   });
   Future<void> manage(String action) async {
     final rows = selected.toList();
     if (rows.isEmpty) return;
     if (action == '文件夹') return moveBooks(rows);
-    if (action == '移除文件' || action == '移出书架') {
-      final deleteCopy = action == '移除文件';
+    if (action == '详情') {
+      setState(selected.clear);
+      return detail(rows.single);
+    }
+    if (action == '移除文件') {
       final yes = await showDialog<bool>(
         barrierColor: qiyeBarrier,
         context: context,
         builder: (ctx) => QiyeDialog(
-          title: Text(
-            deleteCopy
-                ? '移除 ${rows.length} 本书的引用或副本？'
-                : '将 ${rows.length} 本书移出书架？',
-          ),
-          content: Text(
-            deleteCopy
-                ? '清空阅读进度，删除应用内副本或解除引用。外部原文件不受影响。'
-                : '清空阅读进度，保留文件、书签和笔记。可在“已移除”中恢复书籍。',
-          ),
+          title: Text('移除 ${rows.length} 本书？'),
+          content: const Text('清除进度和应用内副本，原文件不受影响。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -449,19 +585,13 @@ class _ShelfState extends State<Bookshelf> {
       );
       if (yes != true) return;
       try {
-        if (deleteCopy) {
-          await db.removeCopies(rows);
-        } else {
-          db.organize(rows, hide: true);
-        }
+        await db.removeCopies(rows);
       } catch (_) {
         toast('部分副本未能删除');
       }
-    } else {
-      db.organize(rows);
     }
     selected.clear();
-    group = '全部';
+
     refresh();
   }
 
@@ -504,7 +634,7 @@ class _ShelfState extends State<Bookshelf> {
                                 await editBook(b);
                                 if (ctx.mounted) redraw(() {});
                               },
-                              icon: const Icon(Icons.edit_outlined, size: 17),
+                              icon: const Icon(f.FLucideIcons.pencil, size: 17),
                               label: const Text('编辑'),
                             ),
                           ),
@@ -601,7 +731,7 @@ class _ShelfState extends State<Bookshelf> {
                           Frost(
                             child: IconButton(
                               tooltip: '移动到',
-                              icon: const Icon(Icons.drive_file_move_outline),
+                              icon: const Icon(f.FLucideIcons.folderInput),
                               onPressed: () => Navigator.pop(ctx, "move"),
                             ),
                           ),
@@ -841,6 +971,7 @@ class _ShelfState extends State<Bookshelf> {
     String? current,
     bool path = false,
   }) => qiyeSheet<String>(
+    barrierColor: tab == 2 ? settingsBarrier : qiyeBarrier,
     context: context,
     title: title,
     builder: (ctx) => ListView(
@@ -872,7 +1003,7 @@ class _ShelfState extends State<Bookshelf> {
                     '最近阅读' => const Icon(f.FLucideIcons.history),
                     '书名' => const Icon(f.FLucideIcons.type),
                     '格式' => const Icon(f.FLucideIcons.fileText),
-                    '已移除' => const Icon(f.FLucideIcons.archive),
+
                     _ => null,
                   },
             subtitle: v == '引用原文件'
@@ -902,14 +1033,10 @@ class _ShelfState extends State<Bookshelf> {
       ],
     ),
   );
-  List<String> destinations() => [
-    '',
-    for (final p in folders.children('')) ...[p, ...folders.children(p)],
-  ];
   Future<void> folderEditor([String? old, String? parent]) async {
     try {
       if (old != null) {
-        final op = await choose(displayPath(old), ['重命名', '移动文件夹', '解散文件夹']);
+        final op = await choose(displayPath(old), ['名称与颜色', '移动文件夹', '解散文件夹']);
         if (!mounted || op == null) return;
         if (op == '解散文件夹') {
           if (await choose('书籍和子文件夹将上移一级，原文件不变', ['确认解散', '取消']) == '确认解散') {
@@ -934,18 +1061,49 @@ class _ShelfState extends State<Bookshelf> {
           return;
         }
       }
+      var color = old == null ? 0 : folders.colorOf(old);
       var name = old == null ? '' : leaf(old);
       final value = await showDialog<String>(
         barrierColor: qiyeBarrier,
         context: context,
         builder: (ctx) => QiyeDialog(
-          title: Text(old == null ? '新建文件夹' : '重命名'),
-          content: TextFormField(
-            initialValue: name,
-            autofocus: true,
-            maxLength: 24,
-            onChanged: (s) => name = s,
-            onFieldSubmitted: (s) => Navigator.pop(ctx, s),
+          title: Text(old == null ? '新建文件夹' : '名称与颜色'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: name,
+                autofocus: true,
+                maxLength: 24,
+                onChanged: (s) => name = s,
+                onFieldSubmitted: (s) => Navigator.pop(ctx, s),
+              ),
+              StatefulBuilder(
+                builder: (ctx, update) => Wrap(
+                  children: [
+                    for (final (i, c) in folderColors.indexed)
+                      IconButton(
+                        tooltip: const ['默认', '松绿', '琥珀', '海蓝', '藤紫', '玫红'][i],
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          update(() => color = i);
+                        },
+                        icon: CircleAvatar(
+                          backgroundColor: c,
+                          radius: 14,
+                          child: i == color
+                              ? const Icon(
+                                  f.FLucideIcons.check,
+                                  color: Colors.white,
+                                  size: 16,
+                                )
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
           actions: [
             TextButton(
@@ -961,9 +1119,13 @@ class _ShelfState extends State<Bookshelf> {
       );
       if (value == null) return;
       if (old == null) {
-        folders.create(parent ?? root, value);
+        folders.create(parent ?? root, value, color: color);
       } else {
-        folders.change(old, to: folders.pathFor(parentOf(old), value));
+        folders.change(
+          old,
+          to: folders.pathFor(parentOf(old), value),
+          color: color,
+        );
       }
       refresh();
     } on FormatException catch (e) {
@@ -974,7 +1136,7 @@ class _ShelfState extends State<Bookshelf> {
   static const heading = TextStyle(fontSize: 18, fontWeight: FontWeight.bold);
   Widget folderGrid(List<Book> books) {
     final paths = folders.children(root);
-    if (root.contains(sep)) return const SizedBox.shrink();
+
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -982,9 +1144,42 @@ class _ShelfState extends State<Bookshelf> {
         Row(
           children: [
             Expanded(
-              child: Text(
-                root.isEmpty ? '文件夹' : displayPath(root),
-                style: heading,
+              child: Row(
+                children: [
+                  for (final p in [
+                    '',
+                    if (root.contains(sep)) parentOf(root),
+                    if (root.isNotEmpty) root,
+                  ]) ...[
+                    if (p.isNotEmpty)
+                      const Icon(
+                        f.FLucideIcons.chevronRight,
+                        size: 17,
+                        color: Colors.grey,
+                      ),
+                    Flexible(
+                      child: GestureDetector(
+                        onTap: () => setState(() => root = p),
+                        behavior: HitTestBehavior.opaque,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Text(
+                            p.isEmpty ? '根目录' : leaf(p),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              color: p == root ? null : Colors.grey,
+                              fontWeight: p == root
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (!root.contains(sep))
@@ -1004,12 +1199,7 @@ class _ShelfState extends State<Bookshelf> {
                 Builder(
                   builder: (ctx) {
                     final p = paths[i];
-                    final c = const [
-                      Color(0xff18725a),
-                      Color(0xffa66723),
-                      Color(0xff5079aa),
-                      Color(0xff75559d),
-                    ][i % 4];
+                    final c = folderColors[folders.colorOf(p)];
                     return Material(
                       color: c.withValues(alpha: dark ? .28 : .11),
                       borderRadius: BorderRadius.circular(13),
@@ -1069,7 +1259,7 @@ class _ShelfState extends State<Bookshelf> {
     Book b, {
     required VoidCallback open,
     VoidCallback? hold,
-    Widget? more,
+
     bool checked = false,
   }) {
     return InkWell(
@@ -1102,27 +1292,24 @@ class _ShelfState extends State<Bookshelf> {
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    progress(b),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: accent),
-                  ),
+                  if (hold == null)
+                    Text(
+                      progress(b),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, color: accent),
+                    ),
                 ],
               ),
             ),
-            if (checked) Icon(f.FLucideIcons.check, color: accent) else ?more,
+            if (checked) Icon(f.FLucideIcons.check, color: accent),
           ],
         ),
       ),
     );
   }
 
-  double get navSpace =>
-      MediaQuery.paddingOf(context).bottom +
-      96 +
-      MediaQuery.textScalerOf(context).scale(16);
+  static const double navSpace = 20;
   Widget home(List<Book> books) {
     final active = books.where((b) => b.updated > 0).toList()
       ..sort((a, b) => b.updated.compareTo(a.updated));
@@ -1263,7 +1450,7 @@ class _ShelfState extends State<Bookshelf> {
   Future<void> backup(bool restore) async {
     if (busy) return;
     final ok = await showDialog<bool>(
-      barrierColor: qiyeBarrier,
+      barrierColor: settingsBarrier,
       context: context,
       builder: (ctx) => QiyeDialog(
         title: Text(restore ? '恢复本地备份' : '导出本地备份'),
@@ -1349,7 +1536,9 @@ class _ShelfState extends State<Bookshelf> {
                   for (final (i, child) in children.indexed) ...[
                     if (i > 0)
                       Divider(
-                        indent: 54,
+                        indent: label is Text && label.data == '外观与启动'
+                            ? 16
+                            : 54,
                         height: 1,
                         thickness: .5,
                         color: colors.onSurface.withValues(alpha: .10),
@@ -1414,6 +1603,8 @@ class _ShelfState extends State<Bookshelf> {
       ),
     );
     void option(String key, List<String> values, String value) {
+      if (db.pref(key, '') != value && key != 'glass')
+        HapticFeedback.selectionClick();
       db.prefer(key, value);
       if (key == 'glass') glassMode.value = value;
       if (key == 'themeName') {
@@ -1421,7 +1612,6 @@ class _ShelfState extends State<Bookshelf> {
         db.prefer('theme', themeMode.value.name);
       }
       if (key == 'view') {
-        root = '';
         grid = value == '三列网格';
         db.prefer('layout', grid ? 'grid' : 'list');
       }
@@ -1442,38 +1632,277 @@ class _ShelfState extends State<Bookshelf> {
       });
     }
 
-    Widget inlineChoice(
-      IconData icon,
+    Widget preferences(
       String label,
       String key,
       List<String> values,
       String current,
-    ) => Padding(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 19, color: muted),
-              const SizedBox(width: 10),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
+    ) {
+      final layout = key == 'view';
+      final ink = colors.onSurface;
+      Widget miniature(bool grid, Color color) {
+        Widget block(double width, double height, double alpha) => Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: alpha),
+            borderRadius: BorderRadius.circular(1.5),
+          ),
+        );
+        return SizedBox(
+          width: 36,
+          height: 32,
+          child: grid
+              ? Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (int j = 0; j < 2; j++)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          for (int i = 0; i < 3; i++) block(9, 12, .78),
+                        ],
+                      ),
+                  ],
+                )
+              : Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (int j = 0; j < 2; j++)
+                      Row(
+                        children: [
+                          block(9, 12, .8),
+                          const SizedBox(width: 4),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              block(22, 2.5, .75),
+                              const SizedBox(height: 3),
+                              block(14, 2, .35),
+                            ],
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+        );
+      }
+
+      Widget choice(int i) {
+        final value = values[i], active = value == current;
+        final color = active ? ink : colors.onSurfaceVariant;
+        final text = Text(
+          layout ? (i == 0 ? '三列网格' : '列表') : ['阅读页', '书架页', '继续阅读'][i],
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            color: color,
+          ),
+          textAlign: TextAlign.center,
+        );
+        final glyph = layout
+            ? miniature(i == 0, color)
+            : Icon(
+                [
+                  f.FLucideIcons.bookOpen,
+                  f.FLucideIcons.libraryBig,
+                  f.FLucideIcons.history,
+                ][i],
+                color: color,
+                size: 21,
+              );
+        return Semantics(
+          button: true,
+          selected: active,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => option(key, values, value),
+            child: AnimatedContainer(
+              duration: Duration(
+                milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 160,
+              ),
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                color: ink.withValues(alpha: active ? .075 : .025),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: ink.withValues(alpha: active ? .40 : .08),
+                  width: 1,
                 ),
               ),
-            ],
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+              child:
+                  layout &&
+                      MediaQuery.textScalerOf(context).scale(14) < 17 &&
+                      MediaQuery.sizeOf(context).width >= 348
+                  ? Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [glyph, const SizedBox(width: 12), text],
+                    )
+                  : Column(children: [glyph, const SizedBox(height: 6), text]),
+            ),
           ),
-          const SizedBox(height: 10),
-          GlassTabs(
-            values,
-            math.max(0, values.indexOf(current)),
-            (i) => option(key, values, values[i]),
-          ),
+        );
+      }
+
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (int i = 0; i < values.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(child: choice(i)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget themePicker() {
+      const values = ['跟随系统', '浅色', '深色'];
+      final current = db.pref('themeName', '跟随系统');
+      final control = Row(
+        children: [
+          for (final (i, v) in values.indexed)
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => option('themeName', values, v),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AnimatedContainer(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      margin: const EdgeInsets.fromLTRB(5, 0, 5, 6),
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          width: 1.4,
+                          color: v == current
+                              ? colors.onSurface.withValues(alpha: .52)
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(9),
+                        child: Row(
+                          children: [
+                            for (int j = 0; j < 2; j++)
+                              Expanded(
+                                child: Builder(
+                                  builder: (_) {
+                                    final dark = i == 2 || i == 0 && j == 1;
+                                    final ink = dark
+                                        ? Colors.white
+                                        : Colors.black;
+                                    return Container(
+                                      height: 56,
+                                      color: dark
+                                          ? const Color(0xff26272b)
+                                          : const Color(0xffececf1),
+                                      child: ClipRect(
+                                        child: LayoutBuilder(
+                                          builder: (_, bounds) => OverflowBox(
+                                            alignment: j == 0
+                                                ? Alignment.centerLeft
+                                                : Alignment.centerRight,
+                                            minWidth: bounds.maxWidth * 2,
+                                            maxWidth: bounds.maxWidth * 2,
+                                            child: Column(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                for (final w in [
+                                                  28.0,
+                                                  56.0,
+                                                  43.0,
+                                                ])
+                                                  Container(
+                                                    margin:
+                                                        const EdgeInsets.fromLTRB(
+                                                          10,
+                                                          3,
+                                                          0,
+                                                          3,
+                                                        ),
+                                                    height: w == 28 ? 5 : 3,
+                                                    width: w,
+                                                    decoration: BoxDecoration(
+                                                      color: ink.withValues(
+                                                        alpha: w == 28
+                                                            ? .85
+                                                            : .27,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            4,
+                                                          ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Container(
+                      alignment: Alignment.center,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          v,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: v == current ? colors.onSurface : muted,
+                            fontWeight: v == current
+                                ? FontWeight.bold
+                                : FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
-      ),
-    );
+      );
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(10, 14, 10, 12),
+        child: Semantics(label: '应用外观', child: control),
+      );
+    }
+
     return ListView(
       key: const PageStorageKey('settings'),
       padding: EdgeInsets.fromLTRB(18, 16, 18, navSpace),
@@ -1481,27 +1910,20 @@ class _ShelfState extends State<Bookshelf> {
         section(
           label: const Text('外观与启动'),
           children: [
-            inlineChoice(f.FLucideIcons.palette, '应用外观', 'themeName', [
-              '跟随系统',
-              '浅色',
-              '深色',
-            ], db.pref('themeName', '跟随系统')),
+            themePicker(),
+            preferences('启动页面', 'start', [
+              '阅读',
+              '书架',
+              '上次阅读',
+            ], db.pref('start', '阅读')),
+            preferences('书架布局', 'view', ['三列网格', '列表'], grid ? '三列网格' : '列表'),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
               child: GlassStrengthControl(
                 (v) => option('glass', [], v),
                 compact: true,
               ),
             ),
-            inlineChoice(f.FLucideIcons.house, '启动页面', 'start', [
-              '阅读',
-              '书架',
-              '上次阅读',
-            ], db.pref('start', '阅读')),
-            inlineChoice(f.FLucideIcons.layoutGrid, '书架布局', 'view', [
-              '三列网格',
-              '列表',
-            ], grid ? '三列网格' : '列表'),
           ],
         ),
         const SizedBox(height: 24),
@@ -1572,7 +1994,7 @@ class _ShelfState extends State<Bookshelf> {
               '关于栖页',
               currentVersion,
               () => showDialog<void>(
-                barrierColor: qiyeBarrier,
+                barrierColor: settingsBarrier,
                 context: context,
                 builder: (ctx) => QiyeDialog(
                   title: const Text('关于栖页'),
@@ -1618,10 +2040,6 @@ class _ShelfState extends State<Bookshelf> {
         search.clear();
         return;
       }
-      if (group == '已移除') {
-        group = '全部';
-        return;
-      }
       if (root.isNotEmpty) {
         root = parentOf(root);
       }
@@ -1632,14 +2050,12 @@ class _ShelfState extends State<Bookshelf> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final editing = selected.isNotEmpty;
-    final hidden = group == '已移除';
-    final inFolder = !hidden && !searching;
+    final inFolder = !searching;
     final books = db.books.where((b) => !b.hidden).toList();
     final list = db.books
         .where(
           (b) =>
-              b.hidden == hidden &&
-              (!hidden || db.available(b)) &&
+              !b.hidden &&
               (!inFolder || b.group == root) &&
               (b.title + ' ' + b.author).toLowerCase().contains(query),
         )
@@ -1648,8 +2064,7 @@ class _ShelfState extends State<Bookshelf> {
     if (sort == '格式')
       list.sort((a, b) => a.format.index.compareTo(b.format.index));
     if (sort == '最近阅读') list.sort((a, b) => b.updated.compareTo(a.updated));
-    final inner =
-        tab == 1 && (editing || searching || hidden || root.isNotEmpty);
+    final inner = tab == 1 && (editing || searching || root.isNotEmpty);
     void changeTab(int i) {
       if (tab == i) return;
       FocusManager.instance.primaryFocus?.unfocus();
@@ -1665,30 +2080,17 @@ class _ShelfState extends State<Bookshelf> {
     Widget tile(Book b) {
       final checked = selected.contains(b);
       void open() {
-        if (hidden || editing) {
+        if (editing) {
           toggle(b);
         } else {
           read(b);
         }
       }
 
-      final more = editing || hidden
-          ? null
-          : IconButton(
-              onPressed: () => detail(b),
-              tooltip: '书籍详情',
-              icon: const Icon(f.FLucideIcons.ellipsis, size: 19),
-            );
       if (!grid)
-        return bookRow(
-          b,
-          open: open,
-          hold: () => toggle(b),
-          checked: checked,
-          more: more,
-        );
-      return InkWell(
-        borderRadius: BorderRadius.circular(10),
+        return bookRow(b, open: open, hold: () => toggle(b), checked: checked);
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: open,
         onLongPress: () => toggle(b),
         child: Column(
@@ -1703,7 +2105,7 @@ class _ShelfState extends State<Bookshelf> {
                   if (editing)
                     Positioned(
                       right: 6,
-                      top: 6,
+                      bottom: 6,
                       child: AnimatedContainer(
                         duration: duration,
                         width: 23,
@@ -1738,22 +2140,6 @@ class _ShelfState extends State<Bookshelf> {
                 ),
               ),
             ),
-            SizedBox(
-              height: 34,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      status(b),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: accent, fontSize: 12),
-                    ),
-                  ),
-                  ?more,
-                ],
-              ),
-            ),
           ],
         ),
       );
@@ -1767,7 +2153,7 @@ class _ShelfState extends State<Bookshelf> {
       child: DecoratedBox(
         decoration: BoxDecoration(color: colors.surfaceContainerLow),
         child: Scaffold(
-          extendBody: true,
+          extendBody: false,
           backgroundColor: Colors.transparent,
           appBar: AppBar(
             systemOverlayStyle: colors.brightness == Brightness.dark
@@ -1800,10 +2186,6 @@ class _ShelfState extends State<Bookshelf> {
                 : Text(
                     editing
                         ? '已选 ' + selected.length.toString() + ' 本'
-                        : tab == 1 && hidden
-                        ? '已移除'
-                        : tab == 1 && root.isNotEmpty
-                        ? leaf(root)
                         : ['阅读', '书架', '设置'][tab],
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1824,6 +2206,7 @@ class _ShelfState extends State<Bookshelf> {
                       Padding(
                         padding: const EdgeInsets.only(right: 14),
                         child: Frost(
+                          shadow: false,
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -1835,21 +2218,16 @@ class _ShelfState extends State<Bookshelf> {
                                   icon: const Icon(f.FLucideIcons.search),
                                 ),
                                 IconButton(
-                                  tooltip: '排序与管理',
+                                  tooltip: '排序',
                                   onPressed: () async {
-                                    final v = await choose('排序与管理', [
+                                    final v = await choose('排序', [
                                       '最近阅读',
                                       '书名',
                                       '格式',
-                                      '已移除',
                                     ], current: sort);
                                     if (v == null) return;
-                                    if (v == '已移除') {
-                                      group = v;
-                                    } else {
-                                      sort = v;
-                                      db.prefer('sort', sort);
-                                    }
+                                    sort = v;
+                                    db.prefer('sort', sort);
                                     refresh();
                                   },
                                   icon: const Icon(
@@ -1857,7 +2235,7 @@ class _ShelfState extends State<Bookshelf> {
                                   ),
                                 ),
                               ],
-                              if (tab != 2 && !searching && !hidden)
+                              if (tab != 2 && !searching)
                                 IconButton(
                                   tooltip: '导入',
                                   icon: const Icon(f.FLucideIcons.plus),
@@ -1906,12 +2284,9 @@ class _ShelfState extends State<Bookshelf> {
                       child: Row(
                         children: [
                           for (final (action, icon) in [
-                            if (hidden)
-                              ('恢复', f.FLucideIcons.history)
-                            else ...[
-                              ('文件夹', f.FLucideIcons.folder),
-                              ('移出书架', f.FLucideIcons.archive),
-                            ],
+                            ('文件夹', f.FLucideIcons.folder),
+                            if (selected.length == 1)
+                              ('详情', f.FLucideIcons.ellipsis),
                             ('移除文件', f.FLucideIcons.trash2),
                           ])
                             Expanded(
@@ -1947,7 +2322,7 @@ class _ShelfState extends State<Bookshelf> {
                 )
               : SafeArea(
                   top: false,
-                  minimum: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                  minimum: const EdgeInsets.fromLTRB(24, 8, 24, 12),
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: GlassTabs(
@@ -1968,105 +2343,139 @@ class _ShelfState extends State<Bookshelf> {
             bottom: false,
             child: IgnorePointer(
               ignoring: busy,
-              child: AnimatedSwitcher(
-                duration: duration,
-                reverseDuration: duration,
-                switchInCurve: Curves.easeOutCubic,
-                transitionBuilder: (child, animation) => FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0, .018),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
-                  ),
-                ),
-                child: KeyedSubtree(
-                  key: ValueKey(tab),
-                  child: tab == 0
-                      ? home(books)
-                      : tab == 2
-                      ? settings()
-                      : CustomScrollView(
-                          key: PageStorageKey('shelf:$root:$hidden:$searching'),
-                          slivers: [
-                            SliverPadding(
-                              padding: const EdgeInsets.fromLTRB(
-                                20,
-                                14,
-                                20,
-                                10,
-                              ),
-                              sliver: SliverToBoxAdapter(
-                                child: IgnorePointer(
-                                  ignoring: editing,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (!hidden && !searching) ...[
-                                        folderGrid(books),
-                                      ],
-                                      if (list.isEmpty)
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 48,
-                                          ),
-                                          child: Center(
-                                            child: Text(
-                                              searching
-                                                  ? '没有匹配的书籍'
-                                                  : hidden
-                                                  ? '没有移出的书籍'
-                                                  : '这里还没有书籍',
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  AnimatedSwitcher(
+                    duration: duration,
+                    reverseDuration: duration,
+                    switchInCurve: Curves.easeOutCubic,
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween(
+                          begin: const Offset(0, .018),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: KeyedSubtree(
+                      key: ValueKey(tab),
+                      child: tab == 0
+                          ? home(books)
+                          : tab == 2
+                          ? settings()
+                          : CustomScrollView(
+                              key: PageStorageKey('shelf:$root:$searching'),
+                              slivers: [
+                                SliverPadding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    20,
+                                    14,
+                                    20,
+                                    10,
+                                  ),
+                                  sliver: SliverToBoxAdapter(
+                                    child: IgnorePointer(
+                                      ignoring: editing,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (!searching) ...[
+                                            folderGrid(books),
+                                          ],
+                                          if (list.isEmpty &&
+                                              (searching ||
+                                                  folders
+                                                      .children(root)
+                                                      .isEmpty))
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 48,
+                                                  ),
+                                              child: Center(
+                                                child: Text(
+                                                  searching
+                                                      ? '没有匹配的书籍'
+                                                      : '这里还没有书籍',
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                    ],
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
-                            SliverPadding(
-                              padding: EdgeInsets.fromLTRB(20, 6, 20, navSpace),
-                              sliver: grid
-                                  ? SliverLayoutBuilder(
-                                      builder: (_, constraints) {
-                                        final count =
-                                            constraints.crossAxisExtent < 310
-                                            ? 2
-                                            : 3;
-                                        final width =
-                                            (constraints.crossAxisExtent -
-                                                13 * (count - 1)) /
-                                            count;
-                                        return SliverGrid.builder(
+                                SliverPadding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    20,
+                                    6,
+                                    20,
+                                    navSpace,
+                                  ),
+                                  sliver: grid
+                                      ? SliverLayoutBuilder(
+                                          builder: (_, constraints) {
+                                            final count =
+                                                constraints.crossAxisExtent <
+                                                    310
+                                                ? 2
+                                                : 3;
+                                            final width =
+                                                (constraints.crossAxisExtent -
+                                                    20 * (count - 1)) /
+                                                count;
+                                            return SliverGrid.builder(
+                                              itemCount: list.length,
+                                              gridDelegate:
+                                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                                    crossAxisCount: count,
+                                                    crossAxisSpacing: 20,
+                                                    mainAxisSpacing: 24,
+                                                    mainAxisExtent:
+                                                        width / ratio +
+                                                        7 +
+                                                        titleHeight +
+                                                        .5,
+                                                  ),
+                                              itemBuilder: (_, i) =>
+                                                  tile(list[i]),
+                                            );
+                                          },
+                                        )
+                                      : SliverList.builder(
                                           itemCount: list.length,
-                                          gridDelegate:
-                                              SliverGridDelegateWithFixedCrossAxisCount(
-                                                crossAxisCount: count,
-                                                crossAxisSpacing: 13,
-                                                mainAxisSpacing: 12,
-                                                mainAxisExtent:
-                                                    width / ratio +
-                                                    7 +
-                                                    titleHeight +
-                                                    40 +
-                                                    .5,
-                                              ),
                                           itemBuilder: (_, i) => tile(list[i]),
-                                        );
-                                      },
-                                    )
-                                  : SliverList.builder(
-                                      itemCount: list.length,
-                                      itemBuilder: (_, i) => tile(list[i]),
-                                    ),
+                                        ),
+                                ),
+                              ],
                             ),
-                          ],
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    height: 16,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              colors.surfaceContainerLow.withValues(alpha: 0),
+                              colors.surfaceContainerLow,
+                            ],
+                          ),
                         ),
-                ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

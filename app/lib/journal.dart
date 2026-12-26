@@ -294,7 +294,7 @@ Future<void> bookTools(
                           ),
                     trailing: IconButton(
                       tooltip: '编辑书签',
-                      icon: const Icon(Icons.edit_outlined),
+                      icon: const Icon(f.FLucideIcons.pencil),
                       onPressed: () => edit(i),
                     ),
                     onTap: () => Navigator.pop(ctx, 'go:$i'),
