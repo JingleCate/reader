@@ -33,10 +33,9 @@ String source(Archive a, String name) =>
     utf8.decode(data(a, name) ?? (throw const FormatException('文件缺失或过大')));
 
 Future<EpubIndex> publication(String file) => archiveRead(file, (a) {
-  final opf = XmlDocument.parse(source(a, 'META-INF/container.xml'))
-      .findAllElements('rootfile')
-      .first
-      .getAttribute('full-path')!;
+  final opf = XmlDocument.parse(
+    source(a, 'META-INF/container.xml'),
+  ).findAllElements('rootfile').first.getAttribute('full-path')!;
   final doc = XmlDocument.parse(source(a, opf));
   final items = <String, String>{};
   String nav = '', ncx = '', cover = '';
@@ -202,7 +201,8 @@ Future<String> chapterHtml(
       }
     }
   }
-  doc.head!.innerHtml = '''<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">''';
+  doc.head!.innerHtml =
+      '''<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">''';
   doc.head!.append(
     html.parseFragment('<style></style>').children.first
       ..text = '$rules\n$css'.replaceAll('<', r'\3c '),

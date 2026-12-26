@@ -71,10 +71,9 @@ Future<String> readEpub(String path, Section s) => withEpub(path, (read) {
 
 Future<({String title, String author, String summary})> epubInfo(String path) =>
     withEpub(path, (read) {
-      final root = XmlDocument.parse(read('META-INF/container.xml'))
-          .findAllElements('rootfile')
-          .first
-          .getAttribute('full-path')!;
+      final root = XmlDocument.parse(
+        read('META-INF/container.xml'),
+      ).findAllElements('rootfile').first.getAttribute('full-path')!;
       final opf = XmlDocument.parse(read(root));
       String field(String name) =>
           opf.descendants
@@ -84,9 +83,35 @@ Future<({String title, String author, String summary})> epubInfo(String path) =>
               ?.innerText
               .trim() ??
           '';
+      final nodes = opf.descendants.whereType<XmlElement>().toList();
+      final roles = <String, String>{
+        for (final e in nodes.where(
+          (e) => e.name.local == 'meta' && e.getAttribute('property') == 'role',
+        ))
+          e.getAttribute('refines') ?? '': e.innerText.trim(),
+      };
+      final authors = <String>{}, unspecified = <String>{};
+      for (final e in nodes.where((e) => e.name.local == 'creator')) {
+        final role =
+            (e.attributes
+                        .where((a) => a.name.local == 'role')
+                        .firstOrNull
+                        ?.value ??
+                    roles['#' + (e.getAttribute('id') ?? '')] ??
+                    '')
+                .toLowerCase()
+                .trim();
+        final name = e.innerText.trim();
+        if (name.isEmpty) continue;
+        if (['aut', 'author', '作者'].contains(role)) {
+          authors.add(name);
+        } else if (role.isEmpty) {
+          unspecified.add(name);
+        }
+      }
       return (
         title: field('title'),
-        author: field('creator'),
+        author: (authors.isEmpty ? unspecified : authors).join('、'),
         summary: html.parseFragment(field('description')).text ?? '',
       );
     });

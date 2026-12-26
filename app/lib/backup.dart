@@ -6,6 +6,7 @@ extension LocalBackup on Library {
   Future<void> exportTo(File destination) async {
     final rows = <Map<String, dynamic>>[];
     final payload = <File>[];
+    final links = <String, Book>{};
     Future<Map<String, dynamic>> describe(File f) async {
       payload.add(f);
       return {
@@ -15,12 +16,19 @@ extension LocalBackup on Library {
     }
 
     for (final book in books) {
-      if (!await file(book).exists()) continue;
+      final src = source(book);
+      if (src == null && !await file(book).exists()) continue;
+      if (src != null) {
+        payload.add(file(book));
+        links[file(book).path] = book;
+      }
       final cover = File('${file(book).path}.cover');
       rows.add({
         ...book.encode(),
         'details': book.details()..remove('cover'),
-        'book': await describe(file(book)),
+        'book': src == null
+            ? await describe(file(book))
+            : {'length': src.size, 'sha': book.id},
         if (book.cover.isNotEmpty && await cover.exists())
           'cover': await describe(cover),
       });
@@ -50,7 +58,13 @@ extension LocalBackup on Library {
       );
       out.add(head);
       for (final f in payload) {
-        await out.addStream(f.openRead());
+        final b = links[f.path];
+        try {
+          if (b != null) await prepare(b);
+          await out.addStream(f.openRead());
+        } finally {
+          if (b != null) await clearSession(b);
+        }
       }
     } finally {
       await out.close();
@@ -109,7 +123,11 @@ extension LocalBackup on Library {
           throw const FormatException();
         final existing = books.where((v) => v.id == b.id).firstOrNull;
         final use = existing == null;
-        await stage(row['book'], file(existing ?? b), true);
+        await stage(
+          row['book'],
+          file(existing ?? b),
+          existing == null || this.source(existing) == null,
+        );
         if (row['cover'] != null) {
           final cover = File('${file(b).path}.cover');
           await stage(row['cover'], cover, use);

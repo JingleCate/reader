@@ -129,7 +129,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   release:
-    if: inputs.mode == 'stable' || inputs.mode == 'beta'
+    # One-time stable publication of 0.8.0 from the verified main baseline.
+    if: inputs.mode == 'stable' || inputs.mode == 'beta' || (github.event_name == 'push' && github.event.before == '20964fcf00065c9a9fff71f5f32cf09a6a2168a8' && github.event.head_commit.message == '发布栖页 v0.8.0')
     needs: android
     runs-on: ubuntu-latest
     permissions:
@@ -157,6 +158,10 @@ jobs:
             tag="$tag-beta.$GITHUB_RUN_NUMBER"
             args+=(--prerelease)
           fi
+          notes=(--generate-notes)
+          if [[ "$tag" == v0.8.0 ]]; then
+            notes=(--notes-file "$GITHUB_WORKSPACE/RELEASE-0.8.0.md")
+          fi
           cd verified
           sha256sum -c SHA256SUMS
-          gh release create "$tag" qiye-arm64.apk SHA256SUMS certificate.txt --target "$GITHUB_SHA" --title "栖页 $tag" --generate-notes "${args[@]}"
+          gh release create "$tag" qiye-arm64.apk SHA256SUMS certificate.txt --target "$GITHUB_SHA" --title "栖页 $tag" "${notes[@]}" "${args[@]}"

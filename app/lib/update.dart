@@ -1,3 +1,4 @@
+import 'qiye_icon.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:crypto/crypto.dart';
 
-const currentVersion = '0.7.0';
+const currentVersion = '0.8.0';
 const channel = MethodChannel('qiye/update');
 bool newer(String tag, String installed) {
   List<int>? parts(String s) {
@@ -212,11 +213,7 @@ class _UpdateState extends State<UpdateScreen> with WidgetsBindingObserver {
         padding: const EdgeInsets.all(22),
         children: [
           const SizedBox(height: 16),
-          Icon(
-            Icons.menu_book_rounded,
-            size: 72,
-            color: Theme.of(context).colorScheme.primary,
-          ),
+          const QiyeIcon(72),
           const SizedBox(height: 24),
           Text(
             '栖页  ' + (tag.isEmpty ? currentVersion : tag),

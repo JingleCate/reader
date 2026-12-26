@@ -131,19 +131,57 @@ void main() {
       await t.pumpAndSettle();
     }
 
+    final bar = find.ancestor(
+      of: find.text('设置'),
+      matching: find.byType(Frost),
+    );
+    expect(t.getSize(bar).width, 248);
+    expect(t.getCenter(bar).dx, 180);
+    expect(t.getSize(bar).height, greaterThanOrEqualTo(48));
     await press(find.text('设置'));
     expect(find.text('液态玻璃'), findsOneWidget);
+    await press(find.text('应用外观'));
+    expect(find.text('浅色'), findsOneWidget);
+    await press(find.text('液态玻璃'));
+    expect(find.text('玻璃强度'), findsOneWidget);
+    expect(find.text('浅色'), findsNothing);
+    await press(find.text('液态玻璃'));
     await press(find.text('字体与排版'));
     expect(find.text('更多排版设置'), findsOneWidget);
     await press(find.text('宋体'));
     await press(find.text('完成'));
     expect(db.pref('face', ''), '宋体');
     await press(find.text('书架'));
+    await press(find.byTooltip('导入'));
+    expect(find.text('可多选 TXT、EPUB、PDF'), findsOneWidget);
+    expect(find.text('添加书籍 · 复制到应用内'), findsOneWidget);
+    expect(find.text('复制到应用内'), findsOneWidget);
+    expect(
+      find.ancestor(of: find.text('扫描文件夹'), matching: find.byType(Frost)),
+      findsOneWidget,
+    );
+    await press(find.byTooltip('关闭'));
     await press(find.text('文件夹'));
     expect(find.text('新建文件夹'), findsOneWidget);
     await press(find.text('全部书籍'));
     await press(find.byTooltip('书籍详情'));
     expect(find.byType(TextFormField), findsNothing);
+    await t.ensureVisible(find.text('设置分组'));
+    await press(find.text('设置分组'));
+    await press(find.text('新建分组'));
+    await t.enterText(find.byType(TextField), '历史');
+    await press(find.text('保存'));
+    expect(db.books.single.category, '历史');
+    await press(find.byTooltip('书籍详情'));
+    await t.ensureVisible(find.text('移动到文件夹'));
+    await press(find.text('移动到文件夹'));
+    await press(find.text('新建文件夹'));
+    await press(find.text('未归类'));
+    await t.enterText(find.byType(TextField), '小说');
+    await press(find.text('保存'));
+    expect(db.books.single.group, '小说');
+    expect(db.books.single.category, '历史');
+    await press(find.byTooltip('书籍详情'));
     await press(find.text('编辑'));
     expect(find.byType(TextFormField), findsNWidgets(3));
     await t.enterText(find.byType(TextFormField).first, '渡口');

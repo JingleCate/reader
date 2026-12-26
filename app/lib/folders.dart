@@ -65,15 +65,105 @@ class Folders {
   }
 }
 
-({String name, String author}) parseName(String value) {
-  final match = RegExp(r'^《([^》]+)》\s*(.*)$').firstMatch(value);
-  if (match == null) return (name: value, author: '');
-  return (name: match[1]!, author: cleanAuthor(match[2]!));
+// Strip edition/download labels only. Parentheses can be part of a title.
+// Strip edition/download labels only. Parentheses can be part of a title.
+final _edition = RegExp(
+  r'[\[【（(](?:[^\]】）)\n]{0,28}(?:精校|校对|校訂|校訂版|全本|全集|完本|完结|完整版|修订版|无删减|番外|插图版|电子版|TXT|EPUB|PDF|知轩藏书|下载|www\.|\.com|\.zip)[^\]】）)\n]{0,24})[\]】）)]',
+  caseSensitive: false,
+);
+final _by = RegExp(
+  r'^(?:作\s*者|著者|原著|作家|文\s*[/／]|by\b)\s*[:：=]?\s*',
+  caseSensitive: false,
+);
+String _strip(String s) => s
+    .replaceAll('\uFEFF', '')
+    .replaceAll(_edition, ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+String cleanAuthor(String value) {
+  var s = _strip(
+    value,
+  ).replaceFirst(_by, '').replaceFirst(RegExp(r'^[\s_\-—：:]+'), '').trim();
+  s = s
+      .split(
+        RegExp(
+          r'\s*(?:https?://|www\.|[|｜]|(?:内容)?简介[:：]|译者[:：]|校对[:：]|[（(]译者)',
+          caseSensitive: false,
+        ),
+      )
+      .first
+      .trim();
+  s = s.replaceFirst(RegExp(r'\s*(?:所著|著|作品)$'), '').trim();
+  if (s.length > 64 ||
+      RegExp(
+        r'^(?:未知(?:作者)?|佚名作者|unknown(?: author)?|anonymous|作者|精校版|全本|全集|完本|完结|校对版|无|null)$|下载|藏书|小说网|https?://|[<>《》：:=]|^\d+$',
+        caseSensitive: false,
+      ).hasMatch(s))
+    return '';
+  return s;
 }
 
-String cleanAuthor(String value) => value
-    .replaceFirst(
-      RegExp(r'^(?:[（(【\[][^）)】\]]*[）)】\]]\s*)*(?:作\s*者\s*[：:]?\s*)?'),
-      '',
-    )
-    .trim();
+({String name, String author}) parseName(String value) {
+  final s = _strip(value);
+  final bracket = RegExp(r'《([^》]+)》').firstMatch(s);
+  if (bracket != null) {
+    final before = s.substring(0, bracket.start).trim(),
+        after = s.substring(bracket.end).trim();
+    final raw = after.isNotEmpty
+        ? after
+        : (_by.hasMatch(before) || before.endsWith('著') ? before : '');
+    final author = cleanAuthor(raw);
+    return (
+      name: bracket[1]!.trim(),
+      author:
+          _by.hasMatch(raw) ||
+              RegExp(r'^[\u3400-\u9fff·a-zA-Z0-9]{1,12}$').hasMatch(author)
+          ? author
+          : '',
+    );
+  }
+  final pair =
+      RegExp(
+        r'^(.+?)(?:[\s_\-—]*作\s*者\s*[:：=]\s*|\s+by\s+|[\s_]+作者\s+)(.+)$',
+        caseSensitive: false,
+      ).firstMatch(s) ??
+      RegExp(r'^(.+)\s+-\s+(.+)$').firstMatch(s);
+  if (pair != null)
+    return (name: pair[1]!.trim(), author: cleanAuthor(pair[2]!));
+  return (name: s.isEmpty ? value : s, author: '');
+}
+
+({String name, String author}) identifyBook(
+  String filename, {
+  String opening = '',
+  String title = '',
+  String creator = '',
+}) {
+  final file = parseName(filename);
+  var name = title.trim().isEmpty ? '' : parseName(title).name;
+  var author = cleanAuthor(creator);
+  if (author.isEmpty && title.contains('作者')) author = parseName(title).author;
+  for (final line in opening.split(RegExp(r'[\r\n]+')).take(60)) {
+    final s = _strip(line);
+    if (RegExp(r'^(?:内容简介|简介|正文|第.{1,10}[章卷回节])').hasMatch(s)) break;
+    if (s.length > 100 || s.isEmpty) continue;
+    final labeled = RegExp(r'^书\s*名\s*[:：]\s*(.+)$').firstMatch(s);
+    if (labeled != null ||
+        RegExp(
+          r'^《[^》]+》(?:\s*(?:作者|著者|by\b).*)?$',
+          caseSensitive: false,
+        ).hasMatch(s)) {
+      final found = parseName(labeled?[1] ?? s);
+      if (name.isEmpty) name = found.name;
+      if (author.isEmpty) author = found.author;
+    } else if (author.isEmpty &&
+        RegExp(r'^(?:作\s*者|著者|原著)\s*[:：=]|^文\s*[/／]').hasMatch(s)) {
+      author = cleanAuthor(s);
+    }
+    if (author.isNotEmpty && name.isNotEmpty) break;
+  }
+  return (
+    name: name.isEmpty ? file.name : name,
+    author: author.isEmpty ? file.author : author,
+  );
+}

@@ -1,11 +1,72 @@
+import 'package:forui/forui.dart' as f;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as lg;
 
 final glassMode = ValueNotifier<String>('自动');
 
+int glassStrength(String mode) => switch (mode) {
+  '关闭' => 0,
+  '轻量' => 35,
+  _ => (int.tryParse(mode) ?? 75).clamp(0, 100).toInt(),
+};
+
+class GlassStrengthControl extends StatelessWidget {
+  const GlassStrengthControl(this.save, {super.key});
+  final ValueChanged<String> save;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+    valueListenable: glassMode,
+    builder: (ctx, mode, _) {
+      final v = glassStrength(mode);
+      void change(double value) => glassMode.value = value.round().toString();
+      void commit(double value) {
+        change(value);
+        save(glassMode.value);
+      }
+
+      final plain =
+          MediaQuery.highContrastOf(ctx) || MediaQuery.disableAnimationsOf(ctx);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Text('玻璃强度')),
+              Text(v == 0 ? '关闭' : '$v%'),
+            ],
+          ),
+          SizedBox(
+            height: 48,
+            child: plain
+                ? Slider(
+                    value: v.toDouble(),
+                    max: 100,
+                    onChanged: change,
+                    onChangeEnd: commit,
+                  )
+                : lg.GlassSlider(
+                    value: v.toDouble(),
+                    max: 100,
+                    activeColor: Theme.of(ctx).colorScheme.onSurface,
+                    semanticFormatterCallback: (value) => '${value.round()}%',
+                    onChanged: change,
+                    onChangeEnd: commit,
+                  ),
+          ),
+          TextButton(onPressed: () => commit(75), child: const Text('恢复默认')),
+        ],
+      );
+    },
+  );
+}
+
 ThemeData paperTheme(bool night) => ThemeData(
   brightness: night ? Brightness.dark : Brightness.light,
-  colorSchemeSeed: const Color(0xff13654f),
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: const Color(0xff202023),
+    brightness: night ? Brightness.dark : Brightness.light,
+    dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+  ),
   splashFactory: NoSplash.splashFactory,
   sliderTheme: const SliderThemeData(
     trackHeight: 4,
@@ -29,9 +90,10 @@ class Frost extends StatelessWidget {
     child: Material(type: MaterialType.transparency, child: child),
     builder: (context, mode, content) {
       final dark = Theme.of(context).brightness == Brightness.dark;
-      final base = dark ? const Color(0xff222e2c) : const Color(0xfff5faf7);
-      final solid = mode == '关闭' || MediaQuery.highContrastOf(context);
-      final lite = mode == '轻量' || MediaQuery.disableAnimationsOf(context);
+      final base = dark ? const Color(0xff262628) : const Color(0xfffafafa);
+      final k = glassStrength(mode) / 100;
+      final solid = k == 0 || MediaQuery.highContrastOf(context);
+      final lite = k <= .35 || MediaQuery.disableAnimationsOf(context);
       final corners = BorderRadius.circular(radius);
       return DecoratedBox(
         decoration: BoxDecoration(
@@ -58,9 +120,9 @@ class Frost extends StatelessWidget {
                     ? lg.GlassQuality.minimal
                     : lg.GlassQuality.standard,
                 settings: lg.LiquidGlassSettings(
-                  glassColor: base.withValues(alpha: .30),
-                  blur: 14,
-                  thickness: 12,
+                  glassColor: base.withValues(alpha: .32 - .20 * k),
+                  blur: 10 + 6 * k,
+                  thickness: 8 + 20 * k,
                 ),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
@@ -68,9 +130,9 @@ class Frost extends StatelessWidget {
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [
-                        base.withValues(alpha: .87),
-                        base.withValues(alpha: .65),
-                        base.withValues(alpha: .8),
+                        base.withValues(alpha: .94 - .36 * k),
+                        base.withValues(alpha: .9 - .56 * k),
+                        base.withValues(alpha: .94 - .44 * k),
                       ],
                     ),
                     borderRadius: corners,
@@ -134,7 +196,7 @@ class GlassTabs extends StatelessWidget {
                     border: Border.all(color: Colors.white38),
                     boxShadow: const [
                       BoxShadow(
-                        color: Color(0x16002820),
+                        color: Color(0x16000000),
                         blurRadius: 7,
                         offset: Offset(0, 2),
                       ),
@@ -196,7 +258,10 @@ class GlassTabs extends StatelessWidget {
       ),
     );
     return nav
-        ? Frost(radius: 38, child: track)
+        ? Align(
+            heightFactor: 1,
+            child: SizedBox(width: 248, child: Frost(radius: 38, child: track)),
+          )
         : Material(
             color: colors.primary.withValues(alpha: .07),
             borderRadius: BorderRadius.circular(32),
@@ -243,5 +308,144 @@ class ReaderBar extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: actions),
         ),
     ],
+  );
+}
+
+/// Shared surface for choices, reading tools and long scrollable panels.
+Future<T?> qiyeSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  String? title,
+  bool platformView = false,
+}) => showModalBottomSheet<T>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  backgroundColor: Colors.transparent,
+  elevation: 0,
+  showDragHandle: false,
+  barrierColor: Colors.black26,
+  builder: (ctx) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+    child: SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 560,
+          maxHeight: MediaQuery.sizeOf(ctx).height * .84,
+        ),
+        child: Frost(
+          radius: 26,
+          platformView: platformView,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Theme.of(
+                      ctx,
+                    ).colorScheme.onSurface.withValues(alpha: .24),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (title != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '关闭',
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(f.FLucideIcons.x, size: 20),
+                        ),
+                      ],
+                    ),
+                  ),
+                Flexible(
+                  child: MediaQuery.removeViewInsets(
+                    context: ctx,
+                    removeBottom: true,
+                    child: Builder(builder: builder),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+class QiyeDialog extends StatelessWidget {
+  final Widget title, content;
+  final List<Widget> actions;
+  const QiyeDialog({
+    super.key,
+    required this.title,
+    required this.content,
+    required this.actions,
+  });
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Frost(
+        radius: 26,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                DefaultTextStyle.merge(
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  child: title,
+                ),
+                const SizedBox(height: 16),
+                Flexible(
+                  child: content is SingleChildScrollView || content is SizedBox
+                      ? content
+                      : SingleChildScrollView(child: content),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: actions,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 }

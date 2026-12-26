@@ -233,11 +233,9 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
     final grid = ScrollController(
       initialScrollOffset: ((page - 1) ~/ 3) * 174.0,
     );
-    final chosen = await showModalBottomSheet<int>(
+    final chosen = await qiyeSheet<int>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+      title: '页面与目录',
       builder: (ctx) => SizedBox(
         height: MediaQuery.sizeOf(ctx).height * .72,
         child: DefaultTabController(

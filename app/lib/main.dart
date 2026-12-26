@@ -18,13 +18,13 @@ class ReaderApp extends StatelessWidget {
   Widget build(BuildContext context) {
     ThemeData theme(Brightness mode) {
       final dark = mode == Brightness.dark;
-      final paper = dark ? const Color(0xff191e1d) : const Color(0xffffffff);
-      final accent = dark ? const Color(0xff96dbbc) : const Color(0xff13654f);
+      final paper = dark ? const Color(0xff19191b) : const Color(0xffffffff);
+      final accent = dark ? const Color(0xffededee) : const Color(0xff202023);
       return ThemeData(
         splashFactory: InkSparkle.splashFactory,
         iconTheme: IconThemeData(
           size: 21,
-          color: dark ? const Color(0xffd6e8e2) : const Color(0xff192724),
+          color: dark ? const Color(0xffededee) : const Color(0xff1c1c1e),
         ),
         snackBarTheme: const SnackBarThemeData(
           behavior: SnackBarBehavior.floating,
@@ -68,10 +68,18 @@ class ReaderApp extends StatelessWidget {
           ),
         ),
 
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xff13654f),
-          brightness: mode,
-        ).copyWith(surface: paper, primary: accent),
+        colorScheme:
+            ColorScheme.fromSeed(
+              seedColor: const Color(0xff202023),
+              brightness: mode,
+              dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+            ).copyWith(
+              surface: paper,
+              primary: accent,
+              surfaceContainerLow: dark
+                  ? const Color(0xff202022)
+                  : const Color(0xfff5f5f7),
+            ),
         scaffoldBackgroundColor: paper,
         appBarTheme: AppBarTheme(
           backgroundColor: paper,

@@ -123,11 +123,8 @@ class Appearance {
     VoidCallback preview, {
     bool epub = false,
   }) async {
-    await showModalBottomSheet<void>(
+    await qiyeSheet<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) {
           void apply(VoidCallback edit) {

@@ -203,9 +203,10 @@ class _EpubState extends State<EpubScreen> {
 
   Future<void> toc() async {
     final list = index!.toc;
-    final item = await showModalBottomSheet<Entry>(
+    final item = await qiyeSheet<Entry>(
       context: context,
-      showDragHandle: true,
+      platformView: true,
+      title: '目录',
       builder: (ctx) => ListView.builder(
         itemCount: list.length,
         itemBuilder: (_, i) {

@@ -43,8 +43,9 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final db = Library(dir);
     await db.load();
-    final file = await File(dir.path + '/note.txt')
-        .writeAsString('第一卷 风\n\n第一章 雨\n正文\n第二卷 夜\n卷内正文\n第二章 云\n');
+    final file = await File(
+      dir.path + '/note.txt',
+    ).writeAsString('第一卷 风\n\n第一章 雨\n正文\n第二卷 夜\n卷内正文\n第二章 云\n');
     final b = await db.add(XFile(file.path));
     await db.mark(b, 'utf8:10');
     final folders = Folders(db)

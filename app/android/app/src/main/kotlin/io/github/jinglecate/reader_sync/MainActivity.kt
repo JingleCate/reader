@@ -17,7 +17,6 @@ import java.util.zip.ZipFile
 class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private var picker: MethodChannel.Result? = null
-    private val sources = mutableMapOf<String, Uri>()
 
     private fun background(result: MethodChannel.Result, block: () -> Any?) {
         worker.execute {
@@ -29,14 +28,7 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
-private fun normalize(path:String, requested:String):String {
-        val input=File(path)
-        val output=File(path+".utf8")
-        val tmp=File(path+".utf8.part")
-        val head=input.inputStream().use { stream ->
-            val bytes=ByteArray(8192)
-            bytes.copyOf(stream.read(bytes).coerceAtLeast(0))
-        }
+    private fun encodings(head:ByteArray, requested:String):List<String> {
         fun b(i:Int) = head.getOrNull(i)?.toInt()?.and(255) ?: -1
         val pairs=head.size/2
         val even=(0 until pairs).count { b(2*it)==0 }
@@ -44,7 +36,7 @@ private fun normalize(path:String, requested:String):String {
         fun lines(little:Boolean)=(0 until pairs).count {
             if(little)b(2*it)==10 && b(2*it+1)==0 else b(2*it)==0 && b(2*it+1)==10
         }
-        val guesses=when {
+        return when {
             requested!="自动" -> listOf(requested)
             b(0)==255 && b(1)==254 -> listOf("UTF-16LE")
             b(0)==254 && b(1)==255 -> listOf("UTF-16BE")
@@ -53,6 +45,32 @@ private fun normalize(path:String, requested:String):String {
             pairs>2 && (even>pairs/3 || lines(false)>lines(true) && lines(false)>0) -> listOf("UTF-16BE","UTF-8","GB18030")
             else -> listOf("UTF-8","GB18030")
         }
+    }
+
+    private fun previewText(bytes:ByteArray):String {
+        for (name in encodings(bytes,"自动")) {
+            try {
+                val chars=java.nio.CharBuffer.allocate(bytes.size)
+                val status=java.nio.charset.Charset.forName(name).newDecoder()
+                    .decode(java.nio.ByteBuffer.wrap(bytes),chars,false)
+                if (!status.isError) {
+                    chars.flip()
+                    return chars.toString()
+                }
+            } catch (_: Exception) {}
+        }
+        return ""
+    }
+
+    private fun normalize(path:String, requested:String):String {
+        val input=File(path)
+        val output=File(path+".utf8")
+        val tmp=File(path+".utf8.part")
+        val head=input.inputStream().use { stream ->
+            val bytes=ByteArray(8192)
+            bytes.copyOf(stream.read(bytes).coerceAtLeast(0))
+        }
+        val guesses=encodings(head,requested)
         try {
             for(name in guesses){
                 try{
@@ -224,22 +242,67 @@ val apk = File(cacheDir, "updates/qiye.apk")
                 "normalize" -> background(result) {
                     normalize(call.argument<String>("path")!!,call.argument<String>("encoding")!!)
                 }
-                "folder" -> {
-                    if (picker != null) result.error("busy",null,null)
+                "documents", "folder" -> {
+                    if (picker != null) result.error("busy", null, null)
                     else {
+                        val tree = call.method == "folder"
+                        val intent = if (tree) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                        else Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                         picker = result
-                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 721)
+                        try {
+                            startActivityForResult(intent, if (tree) 721 else 722)
+                        } catch (e: Exception) {
+                            picker = null
+                            result.error("picker", "无法打开文件选择器", null)
+                        }
                     }
                 }
-                "copy" -> background(result) {
-                    val uri = sources.remove(call.arguments as String) ?: error("文件已失效")
-                    val tmp = File.createTempFile("qiye-", ".part", cacheDir)
-                    try {
-                        contentResolver.openInputStream(uri)!!.use { input ->
-                            tmp.outputStream().use { input.copyTo(it) }
+                "opening" -> background(result) {
+                    File(call.arguments as String).inputStream().use { input ->
+                        val bytes=ByteArray(8192)
+                        previewText(bytes.copyOf(input.read(bytes).coerceAtLeast(0)))
+                    }
+                }
+                "inspectDocument" -> background(result) {
+                    val uri = Uri.parse(call.argument<String>("uri")!!)
+                    val grant = Uri.parse(call.argument<String>("grant")!!)
+                    val reference = call.argument<Boolean>("reference") == true
+                    val target = call.argument<String>("target")?.let { File(it) }
+                    val head = java.io.ByteArrayOutputStream(8192)
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    var length = 0L
+                    require(uri.scheme == "content")
+                    requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                        target?.outputStream().use { output ->
+                            val buffer = ByteArray(65536)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                if (head.size() < 8192) head.write(buffer,0,minOf(n,8192-head.size()))
+                                digest.update(buffer, 0, n)
+                                output?.write(buffer, 0, n)
+                                length += n
+                            }
                         }
-                        tmp.path
-                    } catch (e: Exception) { tmp.delete(); throw e }
+                    }
+                    if (length == 0L) error("空文件")
+                    if (reference) {
+                        try {
+                            contentResolver.takePersistableUriPermission(grant, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        } catch (e: SecurityException) {
+                            error("无法长期授权，请使用复制导入")
+                        }
+                    }
+                    mapOf("opening" to (if (call.argument<Boolean>("text")==true) previewText(head.toByteArray()) else ""), "size" to length, "id" to java.math.BigInteger(1, digest.digest()).toString(16).padStart(64, '0'))
+                }
+                "releaseDocument" -> background(result) {
+                    contentResolver.releasePersistableUriPermission(Uri.parse(call.arguments as String), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    true
                 }
                 "cover" -> background(result) {
                     val path = call.arguments as String
@@ -288,33 +351,56 @@ val apk = File(cacheDir, "updates/qiye.apk")
             }
             return
         }
-        if(requestCode!=721){super.onActivityResult(requestCode,resultCode,data);return}
-        val result=picker ?: return
-        picker=null
-        val root=data?.data
-        if(resultCode!=Activity.RESULT_OK || root==null){result.success(null);return}
+        if (requestCode != 721 && requestCode != 722) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val result = picker ?: return
+        picker = null
+        if (resultCode != Activity.RESULT_OK || data == null) { result.success(null); return }
         background(result) {
-            sources.clear()
-            val rows=mutableListOf<Map<String,String>>()
-            val folders=mutableSetOf<String>()
-            fun scan(id:String){
-                if(!folders.add(id))return
-                val children=Docs.buildChildDocumentsUriUsingTree(root,id)
-                val fields=arrayOf(Docs.Document.COLUMN_DOCUMENT_ID,Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_MIME_TYPE)
-                contentResolver.query(children,fields,null,null,null)?.use { cursor ->
-                    while(cursor.moveToNext()){
-                        val child=cursor.getString(0)
-                        val name=cursor.getString(1) ?: continue
-                        if(cursor.getString(2)==Docs.Document.MIME_TYPE_DIR)scan(child)
-                        else if(name.substringAfterLast('.').lowercase() in listOf("txt","epub","pdf")){
-                            val key=rows.size.toString()
-                            sources[key]=Docs.buildDocumentUriUsingTree(root,child)
-                            rows.add(mapOf("key" to key,"name" to name))
+            val rows = mutableListOf<Map<String, String>>()
+            if (requestCode == 722) {
+                val selected = linkedSetOf<Uri>()
+                data.clipData?.let { list ->
+                    for (i in 0 until list.itemCount) list.getItemAt(i).uri?.let { selected.add(it) }
+                }
+                data.data?.let { selected.add(it) }
+                for (uri in selected) {
+                    val name = runCatching {
+                        contentResolver.query(uri, arrayOf(Docs.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
                         }
+                    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "未知文件"
+                    rows.add(mapOf("uri" to uri.toString(), "grant" to uri.toString(), "name" to name))
+                }
+            } else {
+                val root = requireNotNull(data.data)
+                val seen = mutableSetOf<String>()
+                val queue = java.util.ArrayDeque<Pair<String,String>>()
+                queue.add(Docs.getTreeDocumentId(root) to "所选目录")
+                val fields = arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME, Docs.Document.COLUMN_MIME_TYPE)
+                while (queue.isNotEmpty()) {
+                    val (id, label) = queue.removeFirst()
+                    if (!seen.add(id)) continue
+                    try {
+                        val children = Docs.buildChildDocumentsUriUsingTree(root, id)
+                        requireNotNull(contentResolver.query(children, fields, null, null, null)).use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val child = cursor.getString(0) ?: continue
+                                val name = cursor.getString(1) ?: continue
+                                if (cursor.getString(2) == Docs.Document.MIME_TYPE_DIR) queue.add(child to name)
+                                else if (name.substringAfterLast('.').lowercase() in listOf("txt","epub","pdf")) {
+                                    val uri = Docs.buildDocumentUriUsingTree(root, child)
+                                    rows.add(mapOf("uri" to uri.toString(), "grant" to root.toString(), "name" to name))
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        rows.add(mapOf("name" to label, "error" to "无法扫描子目录"))
                     }
                 }
             }
-            scan(Docs.getTreeDocumentId(root))
             rows
         }
     }

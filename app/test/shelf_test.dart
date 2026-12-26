@@ -15,6 +15,8 @@ void main() {
       await src.writeAsString('夜雨');
       final db = Library(Directory('${root.path}/books'));
       await db.load();
+      expect(db.importMode, '复制到应用内');
+      db.prefer('storage', '引用原文件');
       final b = await db.add(XFile(src.path), nameOverride: '夜雨.TXT');
       b.author = '作者';
       db.edit(b);
@@ -25,6 +27,7 @@ void main() {
       db.close();
       final after = Library(db.dir);
       await after.load();
+      expect(after.importMode, '引用原文件');
       final row = after.books.single;
       expect(row.hidden, isTrue);
       expect(row.group, '短篇');

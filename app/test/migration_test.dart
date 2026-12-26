@@ -29,24 +29,27 @@ void main() {
     );
   }
 
-  test('migration preserves order, progress, device and original JSON exactly once', () async {
-    await seed([first, second]);
-    final original = await catalog.readAsString();
-    final db = Library(dir);
-    await db.load();
-    expect(db.device, 'local');
-    expect(db.books.map((b) => b.title), ['归途', '长夜']);
-    expect(db.books.first.anchor, first.anchor);
-    await db.mark(db.books.last, '6');
-    db.close();
-    expect(await catalog.readAsString(), original);
-    final next = Library(dir);
-    await next.load();
-    expect(next.books.length, 2);
-    expect(next.books.first.anchor, '6');
-    expect(next.books.last.anchor, first.anchor);
-    next.close();
-  });
+  test(
+    'migration preserves order, progress, device and original JSON exactly once',
+    () async {
+      await seed([first, second]);
+      final original = await catalog.readAsString();
+      final db = Library(dir);
+      await db.load();
+      expect(db.device, 'local');
+      expect(db.books.map((b) => b.title), ['归途', '长夜']);
+      expect(db.books.first.anchor, first.anchor);
+      await db.mark(db.books.last, '6');
+      db.close();
+      expect(await catalog.readAsString(), original);
+      final next = Library(dir);
+      await next.load();
+      expect(next.books.length, 2);
+      expect(next.books.first.anchor, '6');
+      expect(next.books.last.anchor, first.anchor);
+      next.close();
+    },
+  );
   test('a bad row rolls back prior inserts and allows retry', () async {
     await seed([Book('bad', '损坏', BookFormat.txt, 0), second]);
     await expectLater(Library(dir).load(), throwsFormatException);

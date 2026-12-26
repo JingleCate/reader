@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -10,12 +11,15 @@ import 'package:sqlite3/sqlite3.dart';
 import 'reader_sync.dart';
 
 part 'backup.dart';
+part 'documents.dart';
 
 class Book {
   final String id;
   String title;
   String author = '',
       group = '',
+      category = '',
+      originalName = '',
       description = '',
       cover = '',
       encoding = '自动',
@@ -24,6 +28,8 @@ class Book {
   int progress = 0;
   Map<String, dynamic> details() => {
     'author': author,
+    'category': category,
+    'originalName': originalName,
     'group': group,
     'description': description,
     'cover': cover,
@@ -33,6 +39,8 @@ class Book {
     'percent': progress,
   };
   void apply(Map<String, dynamic> m) {
+    originalName = m['originalName'] ?? '';
+    category = m['category'] ?? '';
     author = m['author'] ?? '';
     group = m['group'] ?? '';
     description = m['description'] ?? '';
@@ -76,6 +84,7 @@ class Book {
 class Library {
   final Directory dir;
   final List<Book> books = [];
+  final _sources = <String, BookSource>{};
   late final String device;
   Library(this.dir);
   File file(Book b) => File('${dir.path}/${b.id}.${b.format.name}');
@@ -120,6 +129,20 @@ class Library {
           })..apply(jsonDecode(row['details'] as String)),
         ),
       );
+
+      _db.execute(
+        'CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY, uri TEXT NOT NULL, grantUri TEXT NOT NULL, bytes INTEGER NOT NULL)',
+      );
+      for (final r in _db.select('SELECT * FROM sources')) {
+        _sources[r['id'] as String] = (
+          uri: r['uri'] as String,
+          grant: r['grantUri'] as String,
+          size: r['bytes'] as int,
+        );
+      }
+      for (final b in books.where((b) => source(b) != null)) {
+        await clearSession(b);
+      }
     } catch (_) {
       _db.close();
       rethrow;
@@ -171,6 +194,8 @@ class Library {
     );
   }
 
+  String get importMode => pref('storage', '复制到应用内');
+
   String pref(String name, String fallback) =>
       _db.select('SELECT value FROM preferences WHERE name=?', [
             name,
@@ -205,7 +230,12 @@ class Library {
     }
   }
 
-  void organize(Iterable<Book> selection, {String? group, bool hide = false}) {
+  void organize(
+    Iterable<Book> selection, {
+    String? group,
+    String? category,
+    bool hide = false,
+  }) {
     final rows = selection.toList();
     _db.execute('BEGIN IMMEDIATE');
     try {
@@ -214,6 +244,7 @@ class Library {
           jsonEncode({
             ...b.details(),
             'group': group ?? b.group,
+            'category': category ?? b.category,
             'hidden': hide,
           }),
           b.id,
@@ -225,6 +256,7 @@ class Library {
       rethrow;
     }
     for (final b in rows) {
+      b.category = category ?? b.category;
       b.group = group ?? b.group;
       b.hidden = hide;
     }
@@ -244,6 +276,7 @@ class Library {
       ]) {
         if (await f.exists()) await f.delete();
       }
+      await unlink(b);
       b.cover = '';
       edit(b);
     }
@@ -269,6 +302,7 @@ class Library {
       final match = books.where((b) => b.id == id).firstOrNull;
       final book = match ?? Book(id, filename.substring(0, dot), format, 0);
       if (!await file(book).exists()) await temp.rename(file(book).path);
+      if (source(book) != null) await unlink(book);
       if (match == null) {
         _insert(book);
         books.insert(0, book);

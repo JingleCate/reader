@@ -1,3 +1,4 @@
+import 'folders.dart' show identifyBook;
 import 'journal.dart';
 import 'typeset.dart';
 import 'glass.dart';
@@ -137,16 +138,13 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
         if (first.isEmpty && toc.length > 1) toc.removeAt(0);
         if (first.isNotEmpty) {
           final b = widget.book;
-          final author = RegExp(
-            r'^作者[：:] *([^\r\n]{1,48})',
-            multiLine: true,
-          ).firstMatch(first)?.group(1)?.trim();
+          final author = identifyBook('', opening: first).author;
           final intro = RegExp(
             r'(?:内容简介|作品简介)[：:]?\s*([\s\S]{1,1000})',
           ).firstMatch(first)?.group(1)?.trim();
-          if (b.author.isEmpty && author != null) b.author = author;
+          if (b.author.isEmpty && author.isNotEmpty) b.author = author;
           if (b.description.isEmpty && intro != null) b.description = intro;
-          if (author != null || intro != null) widget.db.edit(b);
+          if (author.isNotEmpty || intro != null) widget.db.edit(b);
         }
       }
       sections = toc;
@@ -178,16 +176,16 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, rebuild) => AlertDialog(
+        builder: (ctx, rebuild) => QiyeDialog(
           title: const Text('文本解析'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButton<String>(
-                  value: encoding,
-                  isExpanded: true,
-                  items: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
                     for (final e in [
                       '自动',
                       'UTF-8',
@@ -196,16 +194,16 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                       'UTF-16LE',
                       'UTF-16BE',
                     ])
-                      DropdownMenuItem(
-                        value: e,
-                        child: Text(
+                      ChoiceChip(
+                        label: Text(
                           e == '自动' && detected.isNotEmpty
                               ? '自动 · $detected'
                               : e,
                         ),
+                        selected: e == encoding,
+                        onSelected: (_) => rebuild(() => encoding = e),
                       ),
                   ],
-                  onChanged: (v) => rebuild(() => encoding = v!),
                 ),
                 TextFormField(
                   initialValue: rule,
@@ -264,10 +262,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   Future<void> search() async {
     String keyword = '';
     Future<List<Hit>>? task;
-    final hit = await showModalBottomSheet<Hit>(
+    final hit = await qiyeSheet<Hit>(
       context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, rebuild) {
           void run() {
@@ -899,7 +895,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   Widget menu(BuildContext ctx) {
     final night = prefs.theme >= 3;
 
-    final fg = night ? const Color(0xffccd2cc) : const Color(0xff192724);
+    final fg = night ? const Color(0xffededee) : const Color(0xff202023);
     void hide() => setState(() => controls = false);
     Widget tool(String label, IconData icon, VoidCallback action) => Expanded(
       child: InkWell(
@@ -1011,8 +1007,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                                     '${widget.book.progress}%',
                                     style: TextStyle(
                                       color: night
-                                          ? const Color(0xff96dbbc)
-                                          : const Color(0xff13654f),
+                                          ? const Color(0xffeeeeee)
+                                          : const Color(0xff202023),
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),

@@ -1,3 +1,5 @@
+import 'glass.dart';
+import 'package:forui/forui.dart' as f;
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -192,11 +194,8 @@ Future<void> bookTools(
   VoidCallback? options,
 }) async {
   final rows = db.notes(b);
-  final choice = await showModalBottomSheet<String>(
+  final choice = await qiyeSheet<String>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, refresh) {
         Future<void> edit(int? i) async {
@@ -206,7 +205,7 @@ Future<void> bookTools(
           String note = item['note']!;
           final action = await showDialog<String>(
             context: ctx,
-            builder: (dialog) => AlertDialog(
+            builder: (dialog) => QiyeDialog(
               title: Text(i == null ? '添加书签' : '编辑书签'),
               content: SingleChildScrollView(
                 child: Column(
@@ -264,13 +263,13 @@ Future<void> bookTools(
               children: [
                 ListTile(
                   title: const Text('朗读与定时停止'),
-                  leading: const Icon(Icons.record_voice_over_outlined),
+                  leading: const Icon(f.FLucideIcons.headphones),
                   onTap: () => Navigator.pop(ctx, 'speech'),
                 ),
                 if (options != null)
                   ListTile(
                     title: const Text('编码与分章'),
-                    leading: const Icon(Icons.tune),
+                    leading: const Icon(f.FLucideIcons.slidersHorizontal),
                     onTap: () => Navigator.pop(ctx, 'options'),
                   ),
                 const Divider(),
@@ -311,13 +310,7 @@ Future<void> bookTools(
     return;
   }
   if (choice == 'speech') {
-    await showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => SpeechPanel(text),
-    );
+    await qiyeSheet(context: context, builder: (_) => SpeechPanel(text));
   } else {
     await go(rows[int.parse(choice.substring(3))]['anchor']!);
   }

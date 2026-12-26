@@ -1,3 +1,4 @@
+import 'qiye_icon.dart';
 import 'journal.dart';
 import 'glass.dart';
 
@@ -198,25 +199,32 @@ class _ShelfState extends State<Bookshelf> {
     if (mounted) setState(() {});
   }
 
-  Future<void> ingest(XFile f, {String? nameOverride}) async {
-    final previous = db.books.length;
-    final b = await db.add(f, nameOverride: nameOverride);
-    if (previous < db.books.length) {
-      if (b.format == BookFormat.epub) {
-        try {
-          final info = await epubInfo(db.file(b).path);
-          if (b.cover.isEmpty) b.cover = await coverImage(db.file(b).path);
-          if (info.title.isNotEmpty) b.title = info.title;
-          b.author = info.author;
-          b.description = info.summary;
-        } catch (_) {}
-      } else {
-        final info = parseName(b.title);
-        b.title = info.name;
-        b.author = info.author;
-      }
-      if (tab == 1 && byFolder) b.group = root;
-      db.edit(b);
+  Future<({String name, String author})> identify(
+    Book b,
+    String opening, {
+    bool initial = false,
+  }) async {
+    final filename = b.originalName.isEmpty ? b.title : b.originalName;
+    if (b.format == BookFormat.epub) {
+      try {
+        final info = await epubInfo(db.file(b).path);
+        if (initial) b.description = info.summary;
+        return identifyBook(filename, title: info.title, creator: info.author);
+      } catch (_) {}
+    }
+    return identifyBook(filename, opening: opening);
+  }
+
+  Future<void> ingest(Book b, String opening) async {
+    final info = await identify(b, opening, initial: true);
+    b.title = info.name;
+    b.author = info.author;
+    db.edit(b);
+    if (b.format == BookFormat.epub) {
+      try {
+        b.cover = await coverImage(db.file(b).path);
+        db.edit(b);
+      } catch (_) {}
     }
     if (b.format != BookFormat.txt && b.cover.isEmpty) {
       try {
@@ -227,90 +235,209 @@ class _ShelfState extends State<Bookshelf> {
     }
   }
 
+  int imported = 0, total = 0;
+  String? category;
   Future<void> pick(bool folder) async {
     if (busy) return;
-    setState(() => busy = true);
-    int ok = 0, errors = 0;
-    final before = db.books.length;
+    final link = db.importMode == '引用原文件';
+    setState(() {
+      busy = true;
+      imported = total = 0;
+    });
     try {
-      if (folder) {
-        final rows = await files.invokeListMethod<dynamic>('folder');
-        if (rows == null) return;
-        for (final row in rows) {
-          File? tmp;
-          try {
-            tmp = File((await files.invokeMethod<String>('copy', row['key']))!);
-            await ingest(
-              XFile(tmp.path, name: row['name']),
-              nameOverride: row['name'],
-            );
-            ok++;
-          } catch (_) {
-            errors++;
-          } finally {
-            if (tmp != null && await tmp.exists()) await tmp.delete();
-          }
-        }
-      } else {
-        final list = await openFiles(
-          acceptedTypeGroups: [
-            const XTypeGroup(
-              label: '电子书',
-              extensions: ['txt', 'epub', 'pdf'],
-              mimeTypes: [
-                'text/plain',
-                'application/epub+zip',
-                'application/pdf',
-              ],
-            ),
-          ],
-        );
-        if (list.isEmpty) return;
-        for (final f in list) {
-          try {
-            await ingest(f);
-            ok++;
-          } catch (_) {
-            errors++;
-          }
-        }
-      }
-      group = '全部';
-      query = '';
-      search.clear();
-      if (tab == 0 && ok > 0) tab = 1;
-      filter = '全部';
-      final added = db.books.length - before;
-      toast(
-        ok + errors == 0
-            ? '没有找到支持的书籍'
-            : '新增 $added 本，失败 $errors 本${ok > added ? '，已有 ' + (ok - added).toString() + ' 本' : ''}',
+      final rows = await files.invokeListMethod<dynamic>(
+        folder ? 'folder' : 'documents',
       );
-    } catch (_) {
-      toast('无法读取所选位置');
+      if (rows == null || !mounted) return;
+      if (rows.isEmpty) {
+        toast('没有找到 TXT、EPUB 或 PDF');
+        return;
+      }
+      final report = await db.importDocuments(
+        rows,
+        reference: link,
+        metadata: ingest,
+        folder: tab == 1 && byFolder ? root : '',
+        progress: (n, count) {
+          if (mounted && (n == 1 || n == count || n % 10 == 0))
+            setState(() {
+              imported = n;
+              total = count;
+            });
+        },
+      );
+      if (!mounted) return;
+      if (report.added + report.existing > 0) {
+        group = filter = '全部';
+        category = null;
+        query = '';
+        search.clear();
+        if (tab == 0) tab = 1;
+      }
+      if (report.failures.isEmpty) {
+        toast(report.summary);
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => QiyeDialog(
+            title: const Text('导入结果'),
+            content: SizedBox(
+              width: 360,
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: report.failures.length + 1,
+                itemBuilder: (_, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(i == 0 ? report.summary : report.failures[i - 1]),
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('完成'),
+              ),
+            ],
+          ),
+        );
+      }
+    } on PlatformException catch (e) {
+      toast(e.code == 'picker' ? '无法打开文件选择器' : '无法访问所选位置，请重新授权');
     } finally {
       busy = false;
+      total = 0;
       refresh();
     }
   }
 
   Future<void> read(Book b) async {
     if (busy) return;
-    if (!db.file(b).existsSync()) {
-      toast('书籍副本缺失，请重新导入原文件');
-      return;
-    }
     if (selected.isNotEmpty) {
       toggle(b);
       return;
     }
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
+    setState(() => busy = true);
+    try {
+      await db.prepare(b);
+    } catch (e) {
+      busy = false;
+      refresh();
+      if (!mounted) return;
+      final again = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => QiyeDialog(
+          title: const Text('无法打开书籍'),
+          content: Text(
+            e is FormatException
+                ? e.message
+                : '请检查原文件、访问权限和可用空间。重新导入相同内容可以找回进度。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('重新导入'),
+            ),
+          ],
+        ),
+      );
+      if (again == true && mounted) await pick(false);
+      return;
+    }
+    try {
+      if (!mounted) return;
+      final route = MaterialPageRoute<void>(
         builder: (_) => TimedReading(db, b, Reading(db, b)),
-      ),
-    );
+      );
+      await Navigator.push(context, route);
+      await route.completed;
+    } finally {
+      await db.clearSession(b);
+      busy = false;
+      refresh();
+    }
+  }
+
+  List<String> get categories =>
+      db.books
+          .map((b) => b.category)
+          .where((s) => s.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+
+  Future<void> setCategory(List<Book> rows) async {
+    var name = await choose('设置分组', [
+      '新建分组',
+      '未分组',
+      ...categories,
+    ], current: rows.first.category.isEmpty ? '未分组' : rows.first.category);
+    if (name == null || !mounted) return;
+    if (name == '新建分组') {
+      var value = '';
+      name = await showDialog<String>(
+        context: context,
+        builder: (ctx) => QiyeDialog(
+          title: const Text('新建分组'),
+          content: TextField(
+            autofocus: true,
+            maxLength: 24,
+            onChanged: (v) => value = v,
+            onSubmitted: (v) => Navigator.pop(ctx, v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, value),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+      if (name == null || !mounted) return;
+      name = name.trim();
+      if (name.isEmpty || ['新建分组', '未分组', '全部分组'].contains(name)) {
+        toast('请使用其他分组名');
+        return;
+      }
+    }
+    db.organize(rows, category: name == '未分组' ? '' : name);
+    selected.clear();
+    category = null;
     refresh();
+  }
+
+  Future<void> moveBooks(List<Book> rows) async {
+    const create = '/新建文件夹';
+    var target = await choose(
+      '移动到文件夹',
+      [create, ...destinations()],
+      path: true,
+      current: rows.first.group,
+    );
+    if (target == null || !mounted) return;
+    if (target == create) {
+      final before = folders.paths.toSet();
+      final parent = await choose('新文件夹位置', [
+        '',
+        ...folders.children(''),
+      ], path: true);
+      if (parent == null || !mounted) return;
+      await folderEditor(null, parent);
+      if (!mounted) return;
+      target = folders.paths.difference(before).firstOrNull;
+      if (target == null) return;
+    }
+    db.organize(rows, group: target);
+    selected.clear();
+    refresh();
+    toast('已移动到 ${displayPath(target)}');
   }
 
   void toggle(Book b) => setState(() {
@@ -319,21 +446,14 @@ class _ShelfState extends State<Bookshelf> {
   Future<void> manage(String action) async {
     final rows = selected.toList();
     if (rows.isEmpty) return;
-    if (action == '移动到') {
-      final result = await choose(
-        '移动到',
-        destinations(),
-        path: true,
-        current: rows.first.group,
-      );
-      if (result == null) return;
-      db.organize(rows, group: result);
-    } else if (action == '删除副本') {
+    if (action == '分组') return setCategory(rows);
+    if (action == '文件夹') return moveBooks(rows);
+    if (action == '移除文件') {
       final yes = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('删除 ${rows.length} 本书的本机副本？'),
-          content: const Text('外部原书不受影响。重新导入相同文件可以找回进度。'),
+        builder: (ctx) => QiyeDialog(
+          title: Text('移除 ${rows.length} 本书的引用或副本？'),
+          content: const Text('本地副本将被删除，引用书籍将解除关联。外部原书不受影响，重新导入相同文件可找回进度。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
@@ -341,7 +461,7 @@ class _ShelfState extends State<Bookshelf> {
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('删除副本'),
+              child: const Text('确认移除'),
             ),
           ],
         ),
@@ -462,13 +582,33 @@ class _ShelfState extends State<Bookshelf> {
                             ),
                             const SizedBox(height: 18),
                             const Divider(),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(f.FLucideIcons.tags),
+                              title: const Text('设置分组'),
+                              trailing: const Icon(f.FLucideIcons.chevronRight),
+                              subtitle: Text(
+                                b.category.isEmpty ? '未分组' : b.category,
+                              ),
+                              onTap: () => Navigator.pop(ctx, 'category'),
+                            ),
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(f.FLucideIcons.folder),
+                              title: const Text('移动到文件夹'),
+                              trailing: const Icon(f.FLucideIcons.chevronRight),
+                              subtitle: Text(displayPath(b.group)),
+                              onTap: () => Navigator.pop(ctx, 'move'),
+                            ),
                             FutureBuilder<FileStat>(
                               future: length,
                               builder: (_, snapshot) => Text(
                                 [
-                                  displayPath(b.group),
+                                  db.source(b) == null ? '应用内副本' : '引用原文件',
                                   b.format.name.toUpperCase(),
-                                  if (snapshot.hasData &&
+                                  if (db.source(b) != null)
+                                    '${(db.source(b)!.size / 1048576).toStringAsFixed(2)} MB'
+                                  else if (snapshot.hasData &&
                                       snapshot.data!.size >= 0)
                                     '${(snapshot.data!.size / 1048576).toStringAsFixed(2)} MB',
                                 ].join('   ·   '),
@@ -513,19 +653,8 @@ class _ShelfState extends State<Bookshelf> {
     );
     if (!mounted) return;
 
-    if (save == 'move') {
-      final path = await choose(
-        '移动到',
-        destinations(),
-        path: true,
-        current: b.group,
-      );
-      if (path != null && mounted) {
-        db.organize([b], group: path);
-        refresh();
-      }
-      return;
-    }
+    if (save == 'category') return setCategory([b]);
+    if (save == 'move') return moveBooks([b]);
     if (save == 'read') {
       await read(b);
       return;
@@ -535,6 +664,8 @@ class _ShelfState extends State<Bookshelf> {
   Future<void> editBook(Book b) async {
     String name = b.title, author = b.author, desc = b.description;
     XFile? custom;
+    int revision = 0;
+    bool recognizing = false;
 
     final edited = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -589,10 +720,53 @@ class _ShelfState extends State<Bookshelf> {
                     child: Text(custom == null ? '更换封面' : '已选择图片'),
                   ),
 
+                  TextButton.icon(
+                    icon: const Icon(f.FLucideIcons.scanText),
+                    label: Text(recognizing ? '正在识别…' : '重新识别书名和作者'),
+                    onPressed: recognizing
+                        ? null
+                        : () async {
+                            rebuild(() => recognizing = true);
+                            try {
+                              await db.prepare(b);
+                              final opening = b.format == BookFormat.txt
+                                  ? await files.invokeMethod<String>(
+                                          'opening',
+                                          db.file(b).path,
+                                        ) ??
+                                        ''
+                                  : '';
+                              final info = await identify(b, opening);
+                              if (!ctx.mounted) return;
+                              rebuild(() {
+                                revision++;
+                                name = info.name;
+                                author = info.author;
+                              });
+                              if (author.isEmpty)
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('没有找到可靠署名，可手动填写后保存'),
+                                  ),
+                                );
+                            } catch (_) {
+                              if (ctx.mounted)
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('无法读取书籍，请检查原文件'),
+                                  ),
+                                );
+                            } finally {
+                              await db.clearSession(b);
+                              if (ctx.mounted)
+                                rebuild(() => recognizing = false);
+                            }
+                          },
+                  ),
                   for (final entry in {
-                    '书名': b.title,
-                    '作者': b.author,
-                    '简介': b.description,
+                    '书名': name,
+                    '作者': author,
+                    '简介': desc,
                   }.entries) ...[
                     const SizedBox(height: 18),
                     Text(
@@ -601,6 +775,7 @@ class _ShelfState extends State<Bookshelf> {
                     ),
                     const SizedBox(height: 8),
                     TextFormField(
+                      key: ValueKey((revision, entry.key)),
                       initialValue: entry.value,
                       minLines: entry.key == '简介' ? 4 : 1,
                       maxLines: entry.key == '简介' ? 8 : 1,
@@ -667,8 +842,8 @@ class _ShelfState extends State<Bookshelf> {
   String root = '', filter = '全部';
   bool searching = false;
   Color get accent => Theme.of(context).brightness == Brightness.dark
-      ? const Color(0xff96dbbc)
-      : const Color(0xff13654f);
+      ? const Color(0xffededee)
+      : const Color(0xff202023);
   @override
   void initState() {
     super.initState();
@@ -676,7 +851,7 @@ class _ShelfState extends State<Bookshelf> {
     if (db.pref('start', '阅读') == '上次阅读')
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final b = db.books.where((b) => !b.hidden && b.updated > 0).firstOrNull;
-        if (mounted && b != null && db.file(b).existsSync()) read(b);
+        if (mounted && b != null && db.available(b)) read(b);
       });
   }
 
@@ -690,24 +865,56 @@ class _ShelfState extends State<Bookshelf> {
     List<String> opts, {
     String? current,
     bool path = false,
-  }) => showModalBottomSheet<String>(
+  }) => qiyeSheet<String>(
     context: context,
-    showDragHandle: true,
-    useSafeArea: true,
+    title: title,
     builder: (ctx) => ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       shrinkWrap: true,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(22, 0, 20, 12),
-          child: Text(title, style: heading),
-        ),
         for (final v in opts)
           ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 22),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            selected: v == current,
+            selectedTileColor: Theme.of(
+              ctx,
+            ).colorScheme.onSurface.withValues(alpha: .07),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
             leading: path
-                ? Icon(v.isEmpty ? f.FLucideIcons.house : f.FLucideIcons.folder)
+                ? Icon(
+                    v == '/新建文件夹'
+                        ? f.FLucideIcons.folderPlus
+                        : v.isEmpty
+                        ? f.FLucideIcons.house
+                        : f.FLucideIcons.folder,
+                  )
+                : switch (v) {
+                    '导入方式' => const Icon(f.FLucideIcons.settings2),
+                    '导入书籍' => const Icon(f.FLucideIcons.files),
+                    '扫描文件夹' => const Icon(f.FLucideIcons.folderSearch),
+                    '新建分组' => const Icon(f.FLucideIcons.plus),
+                    '最近阅读' => const Icon(f.FLucideIcons.history),
+                    '书名' => const Icon(f.FLucideIcons.type),
+                    '格式' => const Icon(f.FLucideIcons.fileText),
+                    '已移除' => const Icon(f.FLucideIcons.archive),
+                    _ => null,
+                  },
+            subtitle: v == '导入方式'
+                ? Text(db.importMode)
+                : v == '导入书籍'
+                ? const Text('可多选 TXT、EPUB、PDF')
+                : v == '扫描文件夹'
+                ? const Text('包含子文件夹中的书籍')
                 : null,
-            title: Text(path ? displayPath(v) : v),
+            title: Text(
+              v == '/新建文件夹'
+                  ? '新建文件夹'
+                  : path
+                  ? displayPath(v)
+                  : v,
+            ),
             trailing: v == current
                 ? Icon(f.FLucideIcons.check, color: accent)
                 : null,
@@ -721,7 +928,7 @@ class _ShelfState extends State<Bookshelf> {
     '',
     for (final p in folders.children('')) ...[p, ...folders.children(p)],
   ];
-  Future<void> folderEditor([String? old]) async {
+  Future<void> folderEditor([String? old, String? parent]) async {
     try {
       if (old != null) {
         final op = await choose(displayPath(old), ['重命名', '移动文件夹', '解散文件夹']);
@@ -752,7 +959,7 @@ class _ShelfState extends State<Bookshelf> {
       var name = old == null ? '' : leaf(old);
       final value = await showDialog<String>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => QiyeDialog(
           title: Text(old == null ? '新建文件夹' : '重命名'),
           content: TextFormField(
             initialValue: name,
@@ -775,7 +982,7 @@ class _ShelfState extends State<Bookshelf> {
       );
       if (value == null) return;
       if (old == null) {
-        folders.create(root, value);
+        folders.create(parent ?? root, value);
       } else {
         folders.change(old, to: folders.pathFor(parentOf(old), value));
       }
@@ -945,7 +1152,7 @@ class _ShelfState extends State<Bookshelf> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(f.FLucideIcons.bookOpen, size: 56, color: accent),
+              const QiyeIcon(76),
               const SizedBox(height: 22),
               const Text('把喜欢的书带到栖页', style: heading),
               const SizedBox(height: 12),
@@ -1075,7 +1282,7 @@ class _ShelfState extends State<Bookshelf> {
     if (busy) return;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => QiyeDialog(
         title: Text(restore ? '恢复本地备份' : '导出本地备份'),
         content: Text(
           restore
@@ -1131,24 +1338,23 @@ class _ShelfState extends State<Bookshelf> {
     }
   }
 
+  String? expandedSetting;
   Widget settings() {
     final prefs = Appearance(db);
-    f.FTile item(IconData icon, String title, String value, VoidCallback fn) =>
-        f.FTile(
-          prefix: Icon(icon, size: 19, color: accent),
-          title: Text(title),
-          details: Text(value),
-          suffix: const Icon(f.FLucideIcons.chevronRight, size: 16),
-          onPress: fn,
-        );
-    Future<void> option(
-      String key,
-      String label,
-      List<String> values,
-      String current,
-    ) async {
-      final value = await choose(label, values, current: current);
-      if (value == null) return;
+    f.FTile item(
+      IconData icon,
+      String title,
+      String value,
+      VoidCallback fn, {
+      Widget? leading,
+    }) => f.FTile(
+      prefix: leading ?? Icon(icon, size: 20, color: accent),
+      title: Text(title),
+      details: Text(value),
+      suffix: const Icon(f.FLucideIcons.chevronRight, size: 16),
+      onPress: fn,
+    );
+    void option(String key, List<String> values, String value) {
       db.prefer(key, value);
       if (key == 'glass') glassMode.value = value;
       if (key == 'themeName') {
@@ -1170,7 +1376,78 @@ class _ShelfState extends State<Bookshelf> {
       String key,
       List<String> choices,
       String value,
-    ) => item(ic, label, value, () => option(key, label, choices, value));
+    ) {
+      final open = expandedSetting == key;
+      return f.FTile(
+        prefix: Icon(ic, size: 20, color: accent),
+        title: Text(label),
+        details: open
+            ? null
+            : Text(
+                key == 'glass'
+                    ? (glassStrength(value) == 0
+                          ? '关闭'
+                          : '${glassStrength(value)}%')
+                    : value,
+              ),
+        suffix: Icon(
+          open ? f.FLucideIcons.chevronUp : f.FLucideIcons.chevronDown,
+          size: 16,
+        ),
+        onPress: () => setState(() => expandedSetting = open ? null : key),
+        subtitle: open
+            ? Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 4),
+                child: LayoutBuilder(
+                  builder: (ctx, box) {
+                    final index = choices.indexOf(value);
+                    final wide =
+                        box.maxWidth >=
+                        choices.length *
+                            (MediaQuery.textScalerOf(ctx).scale(14) *
+                                    choices
+                                        .map((e) => e.length)
+                                        .reduce(math.max) +
+                                16);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (key == 'glass')
+                          GlassStrengthControl((v) => option(key, choices, v))
+                        else if (wide)
+                          GlassTabs(
+                            choices,
+                            math.max(0, index),
+                            (i) => option(key, choices, choices[i]),
+                          )
+                        else
+                          for (final v in choices)
+                            TextButton(
+                              onPressed: () => option(key, choices, v),
+                              child: Row(
+                                children: [
+                                  Expanded(child: Text(v)),
+                                  if (value == v)
+                                    const Icon(f.FLucideIcons.check, size: 18),
+                                ],
+                              ),
+                            ),
+                        if (key == 'storage')
+                          Text(
+                            value == '引用原文件'
+                                ? '阅读时临时加载，请保留原文件。'
+                                : '在应用内保存完整副本。',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              )
+            : null,
+      );
+    }
+
     return ListView(
       key: const PageStorageKey('settings'),
       padding: EdgeInsets.fromLTRB(18, 16, 18, navSpace),
@@ -1178,12 +1455,12 @@ class _ShelfState extends State<Bookshelf> {
         f.FTileGroup(
           label: const Text('外观与启动'),
           children: [
-            opt(f.FLucideIcons.sunMoon, '应用外观', 'themeName', [
+            opt(f.FLucideIcons.palette, '应用外观', 'themeName', [
               '跟随系统',
               '浅色',
               '深色',
             ], db.pref('themeName', '跟随系统')),
-            opt(f.FLucideIcons.layers, '液态玻璃', 'glass', [
+            opt(f.FLucideIcons.blend, '液态玻璃', 'glass', [
               '自动',
               '轻量',
               '关闭',
@@ -1224,7 +1501,7 @@ class _ShelfState extends State<Bookshelf> {
                 prefs.release();
                 refresh();
               }),
-            opt(Icons.auto_fix_high_outlined, 'TXT 文本清理', 'cleanup', [
+            opt(f.FLucideIcons.eraser, 'TXT 文本清理', 'cleanup', [
               '智能清理',
               '保留原文',
             ], db.pref('cleanup', '智能清理')),
@@ -1238,14 +1515,18 @@ class _ShelfState extends State<Bookshelf> {
         f.FTileGroup(
           label: const Text('本地数据'),
           children: [
+            opt(f.FLucideIcons.files, '书籍导入方式', 'storage', [
+              '引用原文件',
+              '复制到应用内',
+            ], db.importMode),
             item(
-              Icons.insights_outlined,
+              f.FLucideIcons.chartColumn,
               '阅读统计',
               '',
               () => statistics(context, db),
             ),
-            item(Icons.save_alt, '导出备份', '', () => backup(false)),
-            item(Icons.restore, '恢复备份', '', () => backup(true)),
+            item(f.FLucideIcons.fileUp, '导出备份', '', () => backup(false)),
+            item(f.FLucideIcons.history, '恢复备份', '', () => backup(true)),
           ],
         ),
         const SizedBox(height: 24),
@@ -1253,7 +1534,7 @@ class _ShelfState extends State<Bookshelf> {
           label: const Text('应用'),
           children: [
             item(
-              f.FLucideIcons.download,
+              f.FLucideIcons.cloudDownload,
               '应用更新',
               '检查更新',
               () => Navigator.push(
@@ -1264,13 +1545,34 @@ class _ShelfState extends State<Bookshelf> {
             item(
               f.FLucideIcons.info,
               '关于栖页',
-              '0.7.0',
-              () => showAboutDialog(
+              currentVersion,
+              () => showDialog<void>(
                 context: context,
-                applicationName: '栖页',
-                applicationVersion: '0.7.0',
-                children: [const Text('本地阅读 · TXT、EPUB、PDF')],
+                builder: (ctx) => QiyeDialog(
+                  title: const Text('关于栖页'),
+                  content: const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      QiyeIcon(68),
+                      SizedBox(height: 12),
+                      Text('栖页  $currentVersion'),
+                      Text('本地阅读 · TXT、EPUB、PDF'),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () =>
+                          showLicensePage(context: ctx, applicationName: '栖页'),
+                      child: const Text('开源许可'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('完成'),
+                    ),
+                  ],
+                ),
               ),
+              leading: const QiyeIcon(26),
             ),
           ],
         ),
@@ -1309,8 +1611,13 @@ class _ShelfState extends State<Bookshelf> {
         .where(
           (b) =>
               b.hidden == hidden &&
-              (!hidden || db.file(b).existsSync()) &&
+              (!hidden || db.available(b)) &&
               (!inFolder || b.group == root) &&
+              (hidden ||
+                  byFolder ||
+                  searching ||
+                  category == null ||
+                  b.category == category) &&
               (hidden ||
                   byFolder ||
                   searching ||
@@ -1415,19 +1722,7 @@ class _ShelfState extends State<Bookshelf> {
         if (!ok && !busy) back();
       },
       child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color.alphaBlend(accent.withValues(alpha: .13), colors.surface),
-              colors.surfaceContainerLow,
-              colors.surface,
-              colors.surfaceContainerLow,
-            ],
-            stops: const [0, .28, .65, 1],
-          ),
-        ),
+        decoration: BoxDecoration(color: colors.surfaceContainerLow),
         child: Scaffold(
           extendBody: !editing,
           backgroundColor: Colors.transparent,
@@ -1523,12 +1818,21 @@ class _ShelfState extends State<Bookshelf> {
                                   onPressed: busy
                                       ? null
                                       : () async {
-                                          final v = await choose('添加书籍', [
-                                            '导入书籍',
-                                            '扫描文件夹',
-                                          ]);
-                                          if (v != null && mounted)
-                                            pick(v == '扫描文件夹');
+                                          final v = await choose(
+                                            '添加书籍 · ' + db.importMode,
+                                            ['导入书籍', '扫描文件夹', '导入方式'],
+                                          );
+                                          if (v == '导入方式' && mounted) {
+                                            final mode = await choose('导入方式', [
+                                              '引用原文件',
+                                              '复制到应用内',
+                                            ], current: db.importMode);
+                                            if (mode != null && mounted) {
+                                              db.prefer('storage', mode);
+                                              refresh();
+                                            }
+                                          } else if (v != null && mounted)
+                                            await pick(v == '扫描文件夹');
                                         },
                                 ),
                             ],
@@ -1537,20 +1841,22 @@ class _ShelfState extends State<Bookshelf> {
                       ),
                   ],
             bottom: busy
-                ? const PreferredSize(
-                    preferredSize: Size.fromHeight(3),
-                    child: LinearProgressIndicator(),
+                ? PreferredSize(
+                    preferredSize: const Size.fromHeight(4),
+                    child: LinearProgressIndicator(
+                      value: total > 0 ? imported / total : null,
+                    ),
                   )
                 : null,
           ),
           bottomNavigationBar: editing
               ? SafeArea(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceEvenly,
                     children: [
                       for (final action in [
-                        if (hidden) '恢复' else ...['移动到', '移出书架'],
-                        '删除副本',
+                        if (hidden) '恢复' else ...['分组', '文件夹', '移出书架'],
+                        '移除文件',
                       ])
                         TextButton(
                           onPressed: () => manage(action),
@@ -1573,7 +1879,7 @@ class _ShelfState extends State<Bookshelf> {
                       icons: const [
                         f.FLucideIcons.bookOpen,
                         f.FLucideIcons.libraryBig,
-                        f.FLucideIcons.settings2,
+                        f.FLucideIcons.settings,
                       ],
                     ),
                   ),
@@ -1635,6 +1941,39 @@ class _ShelfState extends State<Bookshelf> {
                                                 byFolder ? '文件夹' : '全部书籍',
                                               );
                                             }),
+                                          ),
+                                        ),
+                                      if (!inFolder &&
+                                          (categories.isNotEmpty ||
+                                              category != null))
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: TextButton.icon(
+                                            icon: const Icon(
+                                              f.FLucideIcons.tags,
+                                            ),
+                                            label: Text(
+                                              category == null
+                                                  ? '全部分组'
+                                                  : category!.isEmpty
+                                                  ? '未分组'
+                                                  : category!,
+                                            ),
+                                            onPressed: () async {
+                                              final value = await choose(
+                                                '按分组查看',
+                                                ['全部分组', '未分组', ...categories],
+                                              );
+                                              if (value != null && mounted)
+                                                setState(
+                                                  () =>
+                                                      category = value == '全部分组'
+                                                      ? null
+                                                      : value == '未分组'
+                                                      ? ''
+                                                      : value,
+                                                );
+                                            },
                                           ),
                                         ),
                                       if (inFolder) ...[
