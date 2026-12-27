@@ -1080,53 +1080,38 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      prefs.paper,
-                      prefs.paper,
-                      prefs.paper.withValues(alpha: 0),
-                    ],
-                    stops: const [0, .79, 1],
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: ReaderBar(
-                    title: widget.book.title,
-                    onBack: () => Navigator.pop(ctx),
-                    actions: [
-                      IconButton(
-                        tooltip: '全文搜索',
-                        onPressed: () {
-                          hide();
-                          search();
-                        },
-                        icon: const Icon(f.FLucideIcons.search),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: ReaderBar(
+                  onBack: () => Navigator.pop(ctx),
+                  actions: [
+                    IconButton(
+                      tooltip: '全文搜索',
+                      onPressed: () {
+                        hide();
+                        search();
+                      },
+                      icon: const Icon(f.FLucideIcons.search),
+                    ),
+                    IconButton(
+                      tooltip: '自动翻页',
+                      onPressed: () => autoTurn(),
+                      icon: Icon(
+                        auto?.isActive == true
+                            ? f.FLucideIcons.pause
+                            : f.FLucideIcons.play,
+                        size: 19,
                       ),
-                      IconButton(
-                        tooltip: '自动翻页',
-                        onPressed: () => autoTurn(),
-                        icon: Icon(
-                          auto?.isActive == true
-                              ? f.FLucideIcons.pause
-                              : f.FLucideIcons.play,
-                          size: 19,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '书签、朗读与分章',
-                        onPressed: () {
-                          hide();
-                          tools();
-                        },
-                        icon: const Icon(f.FLucideIcons.ellipsis),
-                      ),
-                    ],
-                  ),
+                    ),
+                    IconButton(
+                      tooltip: '书签、朗读与分章',
+                      onPressed: () {
+                        hide();
+                        tools();
+                      },
+                      icon: const Icon(f.FLucideIcons.ellipsis),
+                    ),
+                  ],
                 ),
               ),
               Flexible(

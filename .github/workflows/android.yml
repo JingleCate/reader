@@ -129,8 +129,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   release:
-    # One-time stable publication of 0.8.4 from the verified main baseline.
-    if: inputs.mode == 'stable' || inputs.mode == 'beta' || (github.event_name == 'push' && github.event.before == '658c947d3e5cbfe71e0bd4a6c0ad27fac9b9579e' && github.event.head_commit.message == '发布栖页 v0.8.4')
+    # One-time stable publication of 0.8.5 from the verified main baseline.
+    if: inputs.mode == 'stable' || inputs.mode == 'beta' || (github.event_name == 'push' && github.event.before == '57b860eebeb5300e182d47ff70389f83c232622c' && github.event.head_commit.message == '发布栖页 v0.8.5')
     needs: android
     runs-on: ubuntu-latest
     permissions:
@@ -159,8 +159,8 @@ jobs:
             args+=(--prerelease)
           fi
           notes=(--generate-notes)
-          if [[ "$tag" == v0.8.4 ]]; then
-            notes=(--notes-file "$GITHUB_WORKSPACE/RELEASE-0.8.4.md")
+          if [[ "$tag" == v0.8.5 ]]; then
+            notes=(--notes-file "$GITHUB_WORKSPACE/RELEASE-0.8.5.md")
           fi
           cd verified
           sha256sum -c SHA256SUMS

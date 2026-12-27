@@ -302,31 +302,17 @@ class _EpubState extends State<EpubScreen> {
                   alignment: Alignment.topCenter,
                   child: Theme(
                     data: paperTheme(prefs.theme >= 3),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            prefs.paper,
-                            prefs.paper,
-                            prefs.paper.withValues(alpha: 0),
-                          ],
-                          stops: const [0, .8, 1],
-                        ),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
-                        child: ReaderBar(
-                          platformView: true,
-                          title: history.isEmpty ? widget.book.title : '返回原文',
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(context),
-                              child: const Text('返回阅读'),
-                            ),
-                          ],
-                        ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+                      child: ReaderBar(
+                        platformView: true,
+                        backLabel: history.isEmpty ? null : '返回原文',
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('返回阅读'),
+                          ),
+                        ],
                       ),
                     ),
                   ),

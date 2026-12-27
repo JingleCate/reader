@@ -620,11 +620,98 @@ class _ShelfState extends State<Bookshelf> {
                 ),
               ),
               child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
-                  child: Column(
-                    children: [
-                      Row(
+                child: Stack(
+                  children: [
+                    ListView(
+                      padding: const EdgeInsets.fromLTRB(18, 72, 18, 84),
+                      children: [
+                        Center(child: SizedBox(height: 194, child: Cover(b))),
+                        const SizedBox(height: 18),
+                        Text(
+                          b.title,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 23,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        if (b.author.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(b.author, textAlign: TextAlign.center),
+                          ),
+                        const SizedBox(height: 22),
+                        Material(
+                          color: colors.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(20),
+                          child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  progress(b),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                LinearProgressIndicator(
+                                  value: b.progress.clamp(0, 100) / 100,
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SelectableText(
+                          b.sourceName,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        const Text('简介', style: heading),
+                        const SizedBox(height: 10),
+                        Text(
+                          b.description.isEmpty ? '暂无简介' : b.description,
+                          style: const TextStyle(height: 1.75),
+                        ),
+                        const SizedBox(height: 18),
+                        const Divider(),
+
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Text(
+                            '所在文件夹　${displayPath(b.group)}',
+                            style: TextStyle(color: colors.onSurfaceVariant),
+                          ),
+                        ),
+                        FutureBuilder<FileStat>(
+                          future: length,
+                          builder: (_, snapshot) => Text(
+                            [
+                              db.source(b) == null ? '应用内副本' : '引用原文件',
+                              b.format.name.toUpperCase(),
+                              if (db.source(b) != null)
+                                '${(db.source(b)!.size / 1048576).toStringAsFixed(2)} MB'
+                              else if (snapshot.hasData &&
+                                  snapshot.data!.size >= 0)
+                                '${(snapshot.data!.size / 1048576).toStringAsFixed(2)} MB',
+                            ].join('   ·   '),
+                            style: TextStyle(color: colors.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    Positioned(
+                      left: 18,
+                      right: 18,
+                      top: 8,
+                      child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Frost(child: BackButton()),
@@ -640,106 +727,21 @@ class _ShelfState extends State<Bookshelf> {
                           ),
                         ],
                       ),
-                      Expanded(
-                        child: ListView(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          children: [
-                            Center(
-                              child: SizedBox(height: 194, child: Cover(b)),
-                            ),
-                            const SizedBox(height: 18),
-                            Text(
-                              b.title,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 23,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            if (b.author.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: Text(
-                                  b.author,
-                                  textAlign: TextAlign.center,
-                                ),
-                              ),
-                            const SizedBox(height: 22),
-                            Material(
-                              color: colors.surfaceContainerLow,
-                              borderRadius: BorderRadius.circular(20),
-                              child: Padding(
-                                padding: const EdgeInsets.all(18),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      progress(b),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    LinearProgressIndicator(
-                                      value: b.progress.clamp(0, 100) / 100,
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    SelectableText(
-                                      "原始文件名  " + b.sourceName,
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 24),
-                            const Text('简介', style: heading),
-                            const SizedBox(height: 10),
-                            Text(
-                              b.description.isEmpty ? '暂无简介' : b.description,
-                              style: const TextStyle(height: 1.75),
-                            ),
-                            const SizedBox(height: 18),
-                            const Divider(),
-
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(f.FLucideIcons.folder),
-                              title: const Text('移动到文件夹'),
-                              trailing: const Icon(f.FLucideIcons.chevronRight),
-                              subtitle: Text(displayPath(b.group)),
-                              onTap: () => Navigator.pop(ctx, 'move'),
-                            ),
-                            FutureBuilder<FileStat>(
-                              future: length,
-                              builder: (_, snapshot) => Text(
-                                [
-                                  db.source(b) == null ? '应用内副本' : '引用原文件',
-                                  b.format.name.toUpperCase(),
-                                  if (db.source(b) != null)
-                                    '${(db.source(b)!.size / 1048576).toStringAsFixed(2)} MB'
-                                  else if (snapshot.hasData &&
-                                      snapshot.data!.size >= 0)
-                                    '${(snapshot.data!.size / 1048576).toStringAsFixed(2)} MB',
-                                ].join('   ·   '),
-                                style: TextStyle(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Row(
+                    ),
+                    Positioned(
+                      left: 18,
+                      right: 18,
+                      bottom: 12,
+                      child: Row(
                         children: [
                           Frost(
                             child: IconButton(
                               tooltip: '移动到',
                               icon: const Icon(f.FLucideIcons.folderInput),
-                              onPressed: () => Navigator.pop(ctx, "move"),
+                              onPressed: () async {
+                                await moveBooks([b]);
+                                if (ctx.mounted) redraw(() {});
+                              },
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -755,8 +757,8 @@ class _ShelfState extends State<Bookshelf> {
                           ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -766,7 +768,6 @@ class _ShelfState extends State<Bookshelf> {
     );
     if (!mounted) return;
 
-    if (save == 'move') return moveBooks([b]);
     if (save == 'read') {
       await read(b);
       return;
@@ -783,9 +784,11 @@ class _ShelfState extends State<Bookshelf> {
       MaterialPageRoute(
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, rebuild) => Scaffold(
+            extendBodyBehindAppBar: true,
             appBar: AppBar(
-              title: const Text('编辑书籍'),
-              centerTitle: true,
+              forceMaterialTransparency: true,
+              automaticallyImplyLeading: false,
+              leading: const Center(child: Frost(child: BackButton())),
               actions: [
                 Padding(
                   padding: const EdgeInsets.only(right: 14),
@@ -801,9 +804,20 @@ class _ShelfState extends State<Bookshelf> {
               ],
             ),
             body: SafeArea(
+              top: false,
               child: ListView(
-                padding: const EdgeInsets.all(20),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  MediaQuery.viewPaddingOf(ctx).top,
+                  20,
+                  20,
+                ),
                 children: [
+                  const SizedBox(
+                    height: 56,
+                    child: Center(child: Text('编辑书籍', style: heading)),
+                  ),
+                  const SizedBox(height: 20),
                   Center(
                     child: SizedBox(
                       height: 134,
@@ -1316,40 +1330,68 @@ class _ShelfState extends State<Bookshelf> {
     );
   }
 
-  static const double navSpace = 20;
-  Widget home(List<Book> books) {
+  Widget _pageTitle(String title) => SizedBox(
+    height: 68,
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+        ),
+      ),
+    ),
+  );
+
+  Widget home(List<Book> books, double navSpace) {
     final active = books.where((b) => b.updated > 0).toList()
       ..sort((a, b) => b.updated.compareTo(a.updated));
     final b = active.firstOrNull;
     if (books.isEmpty)
-      return Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const QiyeIcon(76),
-              const SizedBox(height: 22),
-              const Text('把喜欢的书带到栖页', style: heading),
-              const SizedBox(height: 12),
-              const Text('支持 TXT、EPUB 和 PDF'),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () => pick(false),
-                child: const Text('导入书籍'),
-              ),
-              TextButton(
-                onPressed: () => pick(true),
-                child: const Text('扫描文件夹'),
-              ),
-            ],
+      return CustomScrollView(
+        slivers: [
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 20),
+              child: _pageTitle('阅读'),
+            ),
           ),
-        ),
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(24, 12, 24, navSpace),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const QiyeIcon(76),
+                    const SizedBox(height: 22),
+                    const Text('把喜欢的书带到栖页', style: heading),
+                    const SizedBox(height: 12),
+                    const Text('支持 TXT、EPUB 和 PDF'),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: () => pick(false),
+                      child: const Text('导入书籍'),
+                    ),
+                    TextButton(
+                      onPressed: () => pick(true),
+                      child: const Text('扫描文件夹'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     return ListView(
       key: const PageStorageKey('home'),
-      padding: EdgeInsets.fromLTRB(20, 16, 20, navSpace),
+      padding: EdgeInsets.fromLTRB(20, 0, 20, navSpace),
       children: [
+        _pageTitle("阅读"),
+        const SizedBox(height: 16),
         if (b != null)
           Container(
             padding: const EdgeInsets.all(18),
@@ -1515,7 +1557,7 @@ class _ShelfState extends State<Bookshelf> {
     }
   }
 
-  Widget settings() {
+  Widget settings(double navSpace) {
     final prefs = Appearance(db);
     final colors = Theme.of(context).colorScheme;
     final muted = colors.onSurfaceVariant;
@@ -1900,8 +1942,10 @@ class _ShelfState extends State<Bookshelf> {
 
     return ListView(
       key: const PageStorageKey('settings'),
-      padding: EdgeInsets.fromLTRB(18, 16, 18, navSpace),
+      padding: EdgeInsets.fromLTRB(18, 0, 18, navSpace),
       children: [
+        _pageTitle("设置"),
+        const SizedBox(height: 16),
         section(
           label: const Text('外观和布局'),
           children: [
@@ -2061,6 +2105,113 @@ class _ShelfState extends State<Bookshelf> {
       setState(() => tab = i);
     }
 
+    Widget floatingActions() => Positioned(
+      top: 10,
+      left: 14,
+      right: 14,
+      child: Row(
+        children: [
+          if (inner)
+            Frost(
+              child: IconButton(
+                onPressed: back,
+                icon: Icon(
+                  editing ? f.FLucideIcons.x : f.FLucideIcons.arrowLeft,
+                ),
+              ),
+            ),
+          const SizedBox(width: 8),
+          if (searching && !editing)
+            Expanded(
+              child: Frost(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: TextField(
+                    controller: search,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      hintText: '搜索书名或作者',
+                      border: InputBorder.none,
+                    ),
+                    onChanged: (v) =>
+                        setState(() => query = v.toLowerCase().trim()),
+                  ),
+                ),
+              ),
+            )
+          else ...[
+            if (editing)
+              Flexible(
+                child: Frost(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Text(
+                      '已选 ${selected.length} 本',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+            const Spacer(),
+            if (editing)
+              Frost(
+                child: TextButton(
+                  onPressed: () => setState(() => selected.addAll(list)),
+                  child: const Text('全选'),
+                ),
+              )
+            else if (tab != 2)
+              Frost(
+                shadow: false,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (tab == 1) ...[
+                      IconButton(
+                        tooltip: '搜索',
+                        onPressed: () => setState(() => searching = true),
+                        icon: const Icon(f.FLucideIcons.search),
+                      ),
+                      IconButton(
+                        tooltip: '书籍排序',
+                        onPressed: () async {
+                          final v = await choose('书籍排序', [
+                            '最近阅读',
+                            '书名',
+                            '格式',
+                          ], current: sort);
+                          if (v == null) return;
+                          sort = v;
+                          db.prefer('sort', sort);
+                          refresh();
+                        },
+                        icon: const Icon(f.FLucideIcons.arrowDownWideNarrow),
+                      ),
+                    ],
+
+                    IconButton(
+                      tooltip: '导入',
+                      icon: const Icon(f.FLucideIcons.plus),
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final v = await choose('添加书籍', ['导入书籍', '扫描文件夹']);
+                              if (v != null && mounted)
+                                await pick(v == '扫描文件夹');
+                            },
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 190);
@@ -2143,117 +2294,8 @@ class _ShelfState extends State<Bookshelf> {
       child: DecoratedBox(
         decoration: BoxDecoration(color: colors.surfaceContainerLow),
         child: Scaffold(
-          extendBody: false,
+          extendBody: true,
           backgroundColor: Colors.transparent,
-          appBar: AppBar(
-            systemOverlayStyle: colors.brightness == Brightness.dark
-                ? SystemUiOverlayStyle.light
-                : SystemUiOverlayStyle.dark,
-            toolbarHeight: 68,
-            scrolledUnderElevation: 0,
-            backgroundColor: Colors.transparent,
-            centerTitle: false,
-            titleSpacing: inner ? 0 : 20,
-            leading: inner
-                ? IconButton(
-                    onPressed: back,
-                    icon: Icon(
-                      editing ? f.FLucideIcons.x : f.FLucideIcons.arrowLeft,
-                    ),
-                  )
-                : null,
-            title: searching && !editing
-                ? TextField(
-                    controller: search,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      hintText: '搜索书名或作者',
-                      border: InputBorder.none,
-                    ),
-                    onChanged: (v) =>
-                        setState(() => query = v.toLowerCase().trim()),
-                  )
-                : Text(
-                    editing
-                        ? '已选 ' + selected.length.toString() + ' 本'
-                        : ['阅读', '书架', '设置'][tab],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: inner ? 20 : 26,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-            actions: editing
-                ? [
-                    TextButton(
-                      onPressed: () => setState(() => selected.addAll(list)),
-                      child: const Text('全选'),
-                    ),
-                  ]
-                : [
-                    if (tab != 2 && !searching)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 14),
-                        child: Frost(
-                          shadow: false,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (tab == 1 && !searching) ...[
-                                IconButton(
-                                  tooltip: '搜索',
-                                  onPressed: () =>
-                                      setState(() => searching = true),
-                                  icon: const Icon(f.FLucideIcons.search),
-                                ),
-                                IconButton(
-                                  tooltip: '书籍排序',
-                                  onPressed: () async {
-                                    final v = await choose('书籍排序', [
-                                      '最近阅读',
-                                      '书名',
-                                      '格式',
-                                    ], current: sort);
-                                    if (v == null) return;
-                                    sort = v;
-                                    db.prefer('sort', sort);
-                                    refresh();
-                                  },
-                                  icon: const Icon(
-                                    f.FLucideIcons.arrowDownWideNarrow,
-                                  ),
-                                ),
-                              ],
-                              if (tab != 2 && !searching)
-                                IconButton(
-                                  tooltip: '导入',
-                                  icon: const Icon(f.FLucideIcons.plus),
-                                  onPressed: busy
-                                      ? null
-                                      : () async {
-                                          final v = await choose('添加书籍', [
-                                            '导入书籍',
-                                            '扫描文件夹',
-                                          ]);
-                                          if (v != null && mounted)
-                                            await pick(v == '扫描文件夹');
-                                        },
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-            bottom: busy
-                ? PreferredSize(
-                    preferredSize: const Size.fromHeight(4),
-                    child: LinearProgressIndicator(
-                      value: total > 0 ? imported / total : null,
-                    ),
-                  )
-                : null,
-          ),
           bottomNavigationBar: editing
               ? SafeArea(
                   top: false,
@@ -2324,139 +2366,157 @@ class _ShelfState extends State<Bookshelf> {
             bottom: false,
             child: IgnorePointer(
               ignoring: busy,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  AnimatedSwitcher(
-                    duration: duration,
-                    reverseDuration: duration,
-                    switchInCurve: Curves.easeOutCubic,
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween(
-                          begin: const Offset(0, .018),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
-                      ),
-                    ),
-                    child: KeyedSubtree(
-                      key: ValueKey(tab),
-                      child: tab == 0
-                          ? home(books)
-                          : tab == 2
-                          ? settings()
-                          : CustomScrollView(
-                              key: PageStorageKey('shelf:$root:$searching'),
-                              slivers: [
-                                SliverPadding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    20,
-                                    14,
-                                    20,
-                                    10,
-                                  ),
-                                  sliver: SliverToBoxAdapter(
-                                    child: IgnorePointer(
-                                      ignoring: editing,
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          if (!searching) ...[
-                                            folderGrid(books),
-                                          ],
-                                          if (list.isEmpty &&
-                                              (searching ||
-                                                  folders
-                                                      .children(root)
-                                                      .isEmpty))
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    vertical: 48,
-                                                  ),
-                                              child: Center(
-                                                child: Text(
-                                                  searching
-                                                      ? '没有匹配的书籍'
-                                                      : '这里还没有书籍',
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
+              child: Builder(
+                builder: (bodyContext) {
+                  // Scaffold reports the actual floating bar height when extendBody is enabled.
+                  final navSpace =
+                      MediaQuery.paddingOf(bodyContext).bottom + 16;
+                  return AnnotatedRegion<SystemUiOverlayStyle>(
+                    value: colors.brightness == Brightness.dark
+                        ? SystemUiOverlayStyle.light
+                        : SystemUiOverlayStyle.dark,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: duration,
+                          reverseDuration: duration,
+                          switchInCurve: Curves.easeOutCubic,
+                          transitionBuilder: (child, animation) =>
+                              FadeTransition(
+                                opacity: animation,
+                                child: SlideTransition(
+                                  position: Tween(
+                                    begin: const Offset(0, .018),
+                                    end: Offset.zero,
+                                  ).animate(animation),
+                                  child: child,
+                                ),
+                              ),
+                          child: KeyedSubtree(
+                            key: ValueKey(tab),
+                            child: tab == 0
+                                ? home(books, navSpace)
+                                : tab == 2
+                                ? settings(navSpace)
+                                : CustomScrollView(
+                                    key: PageStorageKey(
+                                      'shelf:$root:$searching',
                                     ),
-                                  ),
-                                ),
-                                SliverPadding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    20,
-                                    6,
-                                    20,
-                                    navSpace,
-                                  ),
-                                  sliver: grid
-                                      ? SliverLayoutBuilder(
-                                          builder: (_, constraints) {
-                                            final count =
-                                                constraints.crossAxisExtent <
-                                                    310
-                                                ? 2
-                                                : 3;
-                                            final width =
-                                                (constraints.crossAxisExtent -
-                                                    20 * (count - 1)) /
-                                                count;
-                                            return SliverGrid.builder(
-                                              itemCount: list.length,
-                                              gridDelegate:
-                                                  SliverGridDelegateWithFixedCrossAxisCount(
-                                                    crossAxisCount: count,
-                                                    crossAxisSpacing: 20,
-                                                    mainAxisSpacing: 24,
-                                                    mainAxisExtent:
-                                                        width / ratio +
-                                                        7 +
-                                                        titleHeight +
-                                                        .5,
-                                                  ),
-                                              itemBuilder: (_, i) =>
-                                                  tile(list[i]),
-                                            );
-                                          },
-                                        )
-                                      : SliverList.builder(
-                                          itemCount: list.length,
-                                          itemBuilder: (_, i) => tile(list[i]),
+                                    slivers: [
+                                      SliverToBoxAdapter(
+                                        child: inner
+                                            ? const SizedBox(height: 68)
+                                            : Padding(
+                                                padding: const EdgeInsets.only(
+                                                  left: 20,
+                                                ),
+                                                child: _pageTitle("书架"),
+                                              ),
+                                      ),
+                                      SliverPadding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                          20,
+                                          14,
+                                          20,
+                                          10,
                                         ),
-                                ),
-                              ],
-                            ),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: 16,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              colors.surfaceContainerLow.withValues(alpha: 0),
-                              colors.surfaceContainerLow,
-                            ],
+                                        sliver: SliverToBoxAdapter(
+                                          child: IgnorePointer(
+                                            ignoring: editing,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                if (!searching) ...[
+                                                  folderGrid(books),
+                                                ],
+                                                if (list.isEmpty &&
+                                                    (searching ||
+                                                        folders
+                                                            .children(root)
+                                                            .isEmpty))
+                                                  Padding(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          vertical: 48,
+                                                        ),
+                                                    child: Center(
+                                                      child: Text(
+                                                        searching
+                                                            ? '没有匹配的书籍'
+                                                            : '这里还没有书籍',
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      SliverPadding(
+                                        padding: EdgeInsets.fromLTRB(
+                                          20,
+                                          6,
+                                          20,
+                                          navSpace,
+                                        ),
+                                        sliver: grid
+                                            ? SliverLayoutBuilder(
+                                                builder: (_, constraints) {
+                                                  final count =
+                                                      constraints
+                                                              .crossAxisExtent <
+                                                          310
+                                                      ? 2
+                                                      : 3;
+                                                  final width =
+                                                      (constraints
+                                                              .crossAxisExtent -
+                                                          20 * (count - 1)) /
+                                                      count;
+                                                  return SliverGrid.builder(
+                                                    itemCount: list.length,
+                                                    gridDelegate:
+                                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                                          crossAxisCount: count,
+                                                          crossAxisSpacing: 20,
+                                                          mainAxisSpacing: 24,
+                                                          mainAxisExtent:
+                                                              width / ratio +
+                                                              7 +
+                                                              titleHeight +
+                                                              .5,
+                                                        ),
+                                                    itemBuilder: (_, i) =>
+                                                        tile(list[i]),
+                                                  );
+                                                },
+                                              )
+                                            : SliverList.builder(
+                                                itemCount: list.length,
+                                                itemBuilder: (_, i) =>
+                                                    tile(list[i]),
+                                              ),
+                                      ),
+                                    ],
+                                  ),
                           ),
                         ),
-                      ),
+                        if (tab != 2) floatingActions(),
+                        if (busy)
+                          Positioned(
+                            top: 64,
+                            left: 0,
+                            right: 0,
+                            child: LinearProgressIndicator(
+                              value: total > 0 ? imported / total : null,
+                            ),
+                          ),
+                      ],
                     ),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
           ),

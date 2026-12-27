@@ -351,7 +351,6 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
                     child: ReaderBar(
-                      title: widget.book.title,
                       actions: [
                         IconButton(
                           tooltip: '书签与朗读',

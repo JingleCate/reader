@@ -214,7 +214,7 @@ void main() {
               show,
               Column(
                 children: [
-                  const ReaderBar(title: '江上夜航', actions: [Icon(Icons.search)]),
+                  const ReaderBar(actions: [Icon(Icons.search)]),
                   const Spacer(),
                   Frost(
                     child: SizedBox(
@@ -290,6 +290,10 @@ void main() {
     expect(t.getCenter(bar).dx, 180);
     expect(t.getSize(bar).height, greaterThanOrEqualTo(48));
     await press(find.text('设置'));
+    expect(
+      t.getRect(find.byType(ListView).first).bottom,
+      greaterThan(t.getRect(bar).bottom),
+    );
     expect(find.text('液态玻璃'), findsOneWidget);
     expect(
       t.getTopLeft(find.text('液态玻璃')).dy,
@@ -328,7 +332,12 @@ void main() {
       expect(find.text(title), findsNothing);
     }
     await press(find.text('完成'));
+    await t.drag(find.byType(ListView).first, const Offset(0, -1500));
+    await t.pumpAndSettle();
+    expect(t.getRect(find.text('关于栖页')).bottom, lessThan(t.getRect(bar).top));
     await press(find.text('书架'));
+    final shelfView = t.getRect(find.byType(CustomScrollView).first);
+    expect(shelfView.top, lessThan(t.getRect(find.byTooltip('导入')).top));
     await press(find.byTooltip('导入'));
     expect(find.text('可多选 TXT、EPUB、PDF'), findsOneWidget);
     expect(find.text('添加书籍'), findsOneWidget);
@@ -346,14 +355,27 @@ void main() {
     await press(find.text('详情'));
     expect(find.byType(TextFormField), findsNothing);
     expect(find.text('设置分组'), findsNothing);
-    await t.ensureVisible(find.text('移动到文件夹'));
-    await press(find.text('移动到文件夹'));
+    final viewport = t.getRect(find.byType(ListView).last);
+    expect(viewport.top, lessThan(t.getRect(find.text('编辑')).top));
+    expect(
+      viewport.bottom,
+      greaterThan(t.getRect(find.byTooltip('移动到')).bottom),
+    );
+    expect(find.textContaining('原始文件名'), findsNothing);
+    expect(find.text('江上夜航.txt'), findsOneWidget);
+    expect(find.text('移动到文件夹'), findsNothing);
+    await press(find.byTooltip('移动到'));
+    expect(find.text('编辑'), findsOneWidget);
     await press(find.text('新建文件夹').last);
     await press(find.text('根目录').last);
     await t.enterText(find.byType(TextField), '小说');
     await press(find.text('保存'));
     expect(db.books.single.group, '小说');
-    expect(find.byTooltip('书籍详情'), findsNothing);
+    expect(find.text('编辑'), findsOneWidget);
+    await t.drag(find.byType(ListView).last, const Offset(0, -550));
+    await t.pumpAndSettle();
+    expect(find.textContaining('所在文件夹　小说'), findsOneWidget);
+    await press(find.byType(BackButton));
     await press(find.text('小说'));
 
     await t.longPress(find.byType(Cover).first);

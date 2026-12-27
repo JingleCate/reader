@@ -295,35 +295,29 @@ class GlassTabs extends StatelessWidget {
 class ReaderBar extends StatelessWidget {
   const ReaderBar({
     super.key,
-    required this.title,
     required this.actions,
     this.platformView = false,
     this.onBack,
+    this.backLabel,
   });
-  final String title;
   final List<Widget> actions;
   final bool platformView;
   final VoidCallback? onBack;
+  final String? backLabel;
   @override
   Widget build(BuildContext context) => Row(
     children: [
       Frost(
         platformView: platformView,
-        child: BackButton(onPressed: onBack),
+        child: backLabel == null
+            ? BackButton(onPressed: onBack)
+            : TextButton.icon(
+                onPressed: onBack ?? () => Navigator.maybePop(context),
+                icon: const BackButtonIcon(),
+                label: Text(backLabel!),
+              ),
       ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurface,
-            fontWeight: FontWeight.w600,
-            fontSize: 16,
-          ),
-        ),
-      ),
+      const Spacer(),
       if (actions.isNotEmpty)
         Frost(
           platformView: platformView,
