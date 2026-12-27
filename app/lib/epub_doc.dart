@@ -6,7 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 
-typedef Entry = ({String label, String href, int depth});
+typedef Entry = ({String label, String href, int depth, String group});
 typedef EpubIndex = ({List<String> spine, List<Entry> toc, String cover});
 
 String target(String base, String href) {
@@ -73,14 +73,30 @@ Future<EpubIndex> publication(String file) => archiveRead(file, (a) {
           nodes.first;
       for (final link in list.querySelectorAll('a[href]')) {
         var depth = 0;
+        String group = '';
+        final own = link.parent?.localName == 'li' ? link.parent : null;
+        if (own != null &&
+            own.children.any((e) => e.localName == 'ol' || e.localName == 'ul'))
+          group = link.text.trim();
         for (var p = link.parent; p != null && p != list; p = p.parent) {
-          if (p.localName == 'li') depth++;
+          if (p.localName == 'li') {
+            depth++;
+            if (depth > 1 && group.isEmpty)
+              group =
+                  p.children
+                      .where((e) => e.localName == 'a' || e.localName == 'span')
+                      .firstOrNull
+                      ?.text
+                      .trim() ??
+                  '';
+          }
         }
         final path = target(nav, link.attributes['href']!);
         if (path.isNotEmpty)
           toc.add((
             label: link.text.trim(),
             href: path,
+            group: group,
             depth: depth > 0 ? depth - 1 : 0,
           ));
       }
@@ -88,16 +104,21 @@ Future<EpubIndex> publication(String file) => archiveRead(file, (a) {
   }
   if (toc.isEmpty && ncx.isNotEmpty) {
     try {
-      void visit(XmlElement node, int level) {
+      void visit(XmlElement node, int level, [String parent = '']) {
         for (final point in node.findElements('navPoint')) {
+          final name = point.getElement('navLabel')?.innerText.trim() ?? '';
+          final group = point.findElements('navPoint').isNotEmpty
+              ? name
+              : parent;
           final href = point.getElement('content')?.getAttribute('src');
           if (href != null)
             toc.add((
-              label: point.getElement('navLabel')?.innerText.trim() ?? '',
+              label: name,
+              group: group,
               href: target(ncx, href),
               depth: level,
             ));
-          visit(point, level + 1);
+          visit(point, level + 1, group);
         }
       }
 
@@ -113,8 +134,21 @@ Future<EpubIndex> publication(String file) => archiveRead(file, (a) {
         label: '第 ' + (i + 1).toString() + ' 节',
         href: spine[i],
         depth: 0,
+        group: '',
       ));
     }
+  String flat = '';
+  for (int i = 0; i < toc.length; i++) {
+    final e = toc[i];
+    if (e.group.isNotEmpty) {
+      flat = '';
+      continue;
+    }
+    if (volumeHeading.hasMatch(e.label) || RegExp(r'^[上中下]卷').hasMatch(e.label))
+      flat = e.label;
+    if (flat.isNotEmpty)
+      toc[i] = (label: e.label, href: e.href, depth: e.depth, group: flat);
+  }
   return (spine: spine, toc: toc, cover: cover);
 });
 

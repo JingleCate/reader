@@ -4,6 +4,8 @@ import 'novel.dart';
 // remain UTF-8 byte offsets, including when a line is hidden or indented.
 class DisplayText {
   final String source;
+  int headingEnd = 0;
+  final pictures = <int, String>{};
   late final String text;
   final lines = <(int, int, int)>[];
   static final ad = RegExp(
@@ -19,10 +21,13 @@ class DisplayText {
     required bool indent,
     required bool gap,
     bool normalize = false,
+    String? title,
+    List<String> images = const [],
   }) {
     final buf = StringBuffer();
-    int at = 0;
+    int at = 0, pic = 0;
     bool empty = false;
+    String? first;
     for (final line in source.split('\n')) {
       final start = at;
       at += line.length + 1;
@@ -32,9 +37,40 @@ class DisplayText {
           trimmed.isEmpty)
         continue;
       empty = trimmed.isEmpty;
-      if (lines.isNotEmpty) buf.write(gap ? '\n\u200b\n' : '\n');
-      final pad = indent && !empty && !heading.hasMatch(trimmed);
-      final displayed = pad ? line.trimLeft() : line;
+      final join =
+          title != null &&
+          first != null &&
+          lines.length == 1 &&
+          splitTitle(first, trimmed, title);
+      final headingLine =
+          title != null &&
+          lines.isEmpty &&
+          !empty &&
+          (trimmed.replaceAll(RegExp(r'\s+'), '') ==
+                  title.replaceAll(RegExp(r'\s+'), '') ||
+              isChapterLine(trimmed));
+      if (headingLine) first = trimmed;
+      if (lines.isNotEmpty)
+        buf.write(
+          join
+              ? ' '
+              : gap
+              ? '\n\u200b\n'
+              : '\n',
+        );
+      if (pic < images.length && trimmed == '[插图 · 更多中查看原书]') {
+        pictures[buf.length] = images[pic++];
+        lines.add((buf.length, start, 1));
+        buf.write('\ufffc');
+        continue;
+      }
+      final pad =
+          !headingLine &&
+          !join &&
+          indent &&
+          !empty &&
+          !heading.hasMatch(trimmed);
+      final displayed = (pad || join || headingLine) ? line.trimLeft() : line;
       if (pad) buf.write('\u2060　　');
       lines.add((
         buf.length,
@@ -42,6 +78,7 @@ class DisplayText {
         displayed.length,
       ));
       buf.write(displayed);
+      if (join || headingLine) headingEnd = buf.length;
     }
     text = buf.toString();
   }

@@ -341,6 +341,7 @@ Future<T?> qiyeSheet<T>({
   required WidgetBuilder builder,
   String? title,
   Color barrierColor = qiyeBarrier,
+  ThemeData? sheetTheme,
   bool platformView = false,
 }) => showModalBottomSheet<T>(
   context: context,
@@ -350,68 +351,73 @@ Future<T?> qiyeSheet<T>({
   elevation: 0,
   showDragHandle: false,
   barrierColor: barrierColor,
-  builder: (ctx) => Padding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-    child: SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: 560,
-          maxHeight: MediaQuery.sizeOf(ctx).height * .84,
-        ),
-        child: Frost(
-          radius: 26,
-          platformView: platformView,
-          child: Material(
-            type: MaterialType.transparency,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Theme.of(
-                      ctx,
-                    ).colorScheme.onSurface.withValues(alpha: .24),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (title != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: '关闭',
-                          onPressed: () => Navigator.pop(ctx),
-                          icon: const Icon(f.FLucideIcons.x, size: 20),
-                        ),
-                      ],
+  builder: (ctx) => Theme(
+    data: sheetTheme ?? Theme.of(ctx),
+    child: Builder(
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: SafeArea(
+          top: false,
+          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 560,
+              maxHeight: MediaQuery.sizeOf(ctx).height * .84,
+            ),
+            child: Frost(
+              radius: 26,
+              platformView: platformView,
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Theme.of(
+                          ctx,
+                        ).colorScheme.onSurface.withValues(alpha: .24),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
                     ),
-                  ),
-                Flexible(
-                  child: MediaQuery.removeViewInsets(
-                    context: ctx,
-                    removeBottom: true,
-                    child: Builder(builder: builder),
-                  ),
+                    const SizedBox(height: 8),
+                    if (title != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 8, 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                title,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '关闭',
+                              onPressed: () => Navigator.pop(ctx),
+                              icon: const Icon(f.FLucideIcons.x, size: 20),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Flexible(
+                      child: MediaQuery.removeViewInsets(
+                        context: ctx,
+                        removeBottom: true,
+                        child: Builder(builder: builder),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

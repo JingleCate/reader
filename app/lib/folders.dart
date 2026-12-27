@@ -25,7 +25,27 @@ class Folders {
     paths.addAll(paths.map(parentOf).where((p) => p.isNotEmpty).toList());
   }
   List<String> children(String root) =>
-      paths.where((p) => parentOf(p) == root).toList()..sort();
+      paths.where((p) => parentOf(p) == root).toList();
+
+  void reorder(String from, String target) {
+    final root = parentOf(from);
+    if (from == target ||
+        root != parentOf(target) ||
+        !paths.contains(from) ||
+        !paths.contains(target))
+      return;
+    final siblings = children(root);
+    final index = siblings.indexOf(target);
+    siblings.remove(from);
+    siblings.insert(index, from);
+    var i = 0;
+    commit(
+      {for (final p in paths) parentOf(p) == root ? siblings[i++] : p},
+      {},
+      colors,
+    );
+  }
+
   String pathFor(String root, String name) {
     if (root.isNotEmpty && (!paths.contains(root) || root.contains(sep)))
       throw const FormatException('子文件夹内不能再建文件夹');
@@ -67,7 +87,12 @@ class Folders {
           ? color
           : colorOf(e.key);
     }
-    commit(next, mapping, updated);
+    if (to != null && parentOf(to) == parentOf(from)) {
+      // Preserve sibling positions on rename, including nested folders.
+      commit({for (final p in paths) mapping[p] ?? p}, mapping, updated);
+    } else {
+      commit(next, mapping, updated);
+    }
   }
 
   void commit(

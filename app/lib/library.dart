@@ -14,12 +14,18 @@ part 'backup.dart';
 part 'documents.dart';
 
 class Book {
+  String get sourceName => fileName.isNotEmpty
+      ? fileName
+      : originalName.isEmpty
+      ? '未记录'
+      : '$originalName.${format.name}';
   final String id;
   String title;
   String author = '',
       group = '',
       category = '',
       originalName = '',
+      fileName = '',
       description = '',
       cover = '',
       encoding = '自动',
@@ -30,6 +36,7 @@ class Book {
     'author': author,
     'category': category,
     'originalName': originalName,
+    'fileName': fileName,
     'group': group,
     'description': description,
     'cover': cover,
@@ -40,6 +47,7 @@ class Book {
   };
   void apply(Map<String, dynamic> m) {
     originalName = m['originalName'] ?? '';
+    fileName = m['fileName'] ?? '';
     category = m['category'] ?? '';
     author = m['author'] ?? '';
     group = m['group'] ?? '';
@@ -330,7 +338,10 @@ class Library {
       if (!await file(book).exists()) await temp.rename(file(book).path);
       if (source(book) != null) await unlink(book);
       if (match == null) {
+        book.originalName = book.title;
+        book.fileName = filename;
         _insert(book);
+        edit(book);
         books.insert(0, book);
       } else if (match.hidden) {
         organize([match]);

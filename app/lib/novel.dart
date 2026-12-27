@@ -176,6 +176,25 @@ Future<List<Section>> cachedIndex((String, String) params) async {
   return toc;
 }
 
+final chapterNumber = RegExp(r'^第\s*[0-9０-９零一二三四五六七八九十百千万两〇]+\s*[章节回]');
+bool isChapterLine(String line) =>
+    line.length <= 70 &&
+    chapterNumber.hasMatch(line) &&
+    !RegExp(r'[。！？；，]$').hasMatch(line);
+bool splitTitle(String first, String next, String label) {
+  if (chapterNumber.firstMatch(first)?.end != first.length ||
+      next.isEmpty ||
+      next.length > 32 ||
+      next.startsWith('[') ||
+      isChapterLine(next) ||
+      volumeHeading.hasMatch(next))
+    return false;
+  String compact(String s) => s.replaceAll(RegExp(r'\s+'), '');
+  return compact(label) == compact(first + next) ||
+      compact(label) == compact(next) ||
+      next.length <= 16 && !RegExp(r'[。！？：；，“”……、,.!?]').hasMatch(next);
+}
+
 final volumeHeading = RegExp(r'^第[0-9零一二三四五六七八九十百千万两〇]+[卷部篇]');
 bool volumeOnly(String title, String source) {
   final body = source.trim();

@@ -11,6 +11,32 @@ import '../lib/reading.dart';
 import '../lib/update.dart';
 
 void main() {
+  test('同层文件夹拖动后重命名、书籍排序与重启保留顺序', () async {
+    final dir = await Directory.systemTemp.createTemp('order');
+    addTearDown(() => dir.delete(recursive: true));
+    final db = Library(dir);
+    await db.load();
+    final f = Folders(db)
+      ..create('', 'B')
+      ..create('B', 'X')
+      ..create('', 'C')
+      ..create('B', 'Y', color: 2)
+      ..create('', 'A')
+      ..reorder('B', 'C')
+      ..reorder('B${sep}Y', 'B${sep}X')
+      ..reorder('B', 'B${sep}Y')
+      ..change('B', to: 'D');
+    expect(f.children(''), ['C', 'D', 'A']);
+    db.prefer('sort', '格式');
+    db.close();
+    final next = Library(dir);
+    await next.load();
+    final restored = Folders(next);
+    expect(restored.children(''), ['C', 'D', 'A']);
+    expect(restored.children('D').map(leaf), ['Y', 'X']);
+    expect(restored.colorOf('D${sep}Y'), 2);
+    next.close();
+  });
   testWidgets('开关菜单十次，正文坐标和高度保持不变', (tester) async {
     const key = ValueKey('body');
     for (int i = 0; i <= 20; i++) {

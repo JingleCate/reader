@@ -1,3 +1,4 @@
+import 'reader_viewport.dart';
 import 'journal.dart';
 import 'glass.dart';
 import 'dart:async';
@@ -62,7 +63,7 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
   late int page = initial;
   late final key = 'pdf:${widget.book.id}';
   late bool single = widget.db.pref('pdfMode', '0') == '1';
-  bool ready = false;
+  bool ready = false, controls = false;
   Timer? timer;
   int sequence = 0;
   final outlines = <({PdfOutlineNode node, int depth})>[];
@@ -316,6 +317,13 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
       initialPageNumber: initial,
       params: PdfViewerParams(
         onViewerReady: loaded,
+        onGeneralTap: (_, controller, d) {
+          if (d.type != PdfViewerGeneralTapType.tap) return false;
+          final x = d.localPosition.dx / controller.viewSize.width;
+          if (x < .33 || x > .67) return false;
+          setState(() => controls = true);
+          return true;
+        },
         normalizeMatrix: single ? restrict : null,
         onPageChanged: (n) {
           if (ready && mounted && !single && n != null && page != n) {
@@ -326,138 +334,169 @@ class _PdfState extends State<PdfScreen> with WidgetsBindingObserver {
         },
       ),
     );
-    return Scaffold(
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(64),
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-            child: ReaderBar(
-              title: widget.book.title,
-              actions: [
-                IconButton(
-                  tooltip: '书签与朗读',
-                  icon: const Icon(Icons.bookmarks_outlined),
-                  onPressed: !ready
-                      ? null
-                      : () {
-                          final first = page;
-                          bookTools(
-                            context,
-                            widget.db,
-                            widget.book,
-                            '$page',
-                            '第 $page 页',
-                            (v) async {
-                              jump(int.parse(v));
-                            },
-                            (part) async {
-                              if (first + part > c.pageCount) return null;
-                              return (await c.pages[first + part - 1]
-                                          .loadText())
-                                      ?.fullText ??
-                                  '';
-                            },
-                          );
-                        },
-                ),
-                IconButton(
-                  onPressed: ready ? contents : null,
-                  tooltip: '缩略图与目录',
-                  icon: const Icon(Icons.grid_view),
-                ),
-                IconButton(
-                  onPressed: ready
-                      ? () {
-                          setState(() => single = !single);
-                          widget.db.prefer('pdfMode', single ? '1' : '0');
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted && ready) fit();
-                          });
-                        }
-                      : null,
-                  tooltip: single ? '切换连续' : '切换单页',
-                  icon: Icon(
-                    single
-                        ? Icons.looks_one_outlined
-                        : Icons.view_agenda_outlined,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-      body: SafeArea(
-        child: ColoredBox(
-          color: const Color(0xff303332),
-          child: ClipRect(
-            clipper: single && ready ? _Sheet(c, page) : null,
-            child: viewer,
-          ),
-        ),
-      ),
-      bottomNavigationBar: ready
-          ? SafeArea(
-              top: false,
-              minimum: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              child: Frost(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
+    return PopScope(
+      canPop: !controls,
+      onPopInvokedWithResult: (ok, _) {
+        if (!ok && controls) setState(() => controls = false);
+      },
+      child: Scaffold(
+        body: ReaderViewport(
+          controls,
+          Stack(
+            children: [
+              Align(
+                alignment: Alignment.topCenter,
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                    child: ReaderBar(
+                      title: widget.book.title,
+                      actions: [
                         IconButton(
-                          onPressed: page > 1 ? () => jump(page - 1) : null,
-                          icon: const Icon(Icons.chevron_left),
+                          tooltip: '书签与朗读',
+                          icon: const Icon(Icons.bookmarks_outlined),
+                          onPressed: !ready
+                              ? null
+                              : () {
+                                  final first = page;
+                                  bookTools(
+                                    context,
+                                    widget.db,
+                                    widget.book,
+                                    '$page',
+                                    '第 $page 页',
+                                    (v) async {
+                                      jump(int.parse(v));
+                                    },
+                                    (part) async {
+                                      if (first + part > c.pageCount)
+                                        return null;
+                                      return (await c.pages[first + part - 1]
+                                                  .loadText())
+                                              ?.fullText ??
+                                          '';
+                                    },
+                                  );
+                                },
                         ),
-                        Expanded(
-                          child: Slider(
-                            value: page.toDouble(),
-                            min: 1,
-                            max: math.max(2, c.pageCount).toDouble(),
-                            onChanged: c.pageCount == 1
-                                ? null
-                                : (v) => jump(v.round()),
+                        IconButton(
+                          onPressed: ready ? contents : null,
+                          tooltip: '缩略图与目录',
+                          icon: const Icon(Icons.grid_view),
+                        ),
+                        IconButton(
+                          onPressed: ready
+                              ? () {
+                                  setState(() => single = !single);
+                                  widget.db.prefer(
+                                    'pdfMode',
+                                    single ? '1' : '0',
+                                  );
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    if (mounted && ready) fit();
+                                  });
+                                }
+                              : null,
+                          tooltip: single ? '切换连续' : '切换单页',
+                          icon: Icon(
+                            single
+                                ? Icons.looks_one_outlined
+                                : Icons.view_agenda_outlined,
                           ),
                         ),
-                        Text('$page / ${c.pageCount}'),
-                        IconButton(
-                          onPressed: page < c.pageCount
-                              ? () => jump(page + 1)
-                              : null,
-                          icon: const Icon(Icons.chevron_right),
-                        ),
                       ],
                     ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        IconButton(
-                          tooltip: '缩小',
-                          onPressed: () =>
-                              move(c.centerPosition, c.currentZoom / 1.25),
-                          icon: const Icon(Icons.remove),
-                        ),
-                        TextButton(
-                          onPressed: fit,
-                          child: Text(single ? '整页' : '适宽'),
-                        ),
-                        TextButton(onPressed: crop, child: const Text('本页裁边')),
-                        IconButton(
-                          tooltip: '放大',
-                          onPressed: () =>
-                              move(c.centerPosition, c.currentZoom * 1.25),
-                          icon: const Icon(Icons.add),
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            )
-          : null,
+              if (ready)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SafeArea(
+                    top: false,
+                    minimum: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                    child: Frost(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              IconButton(
+                                onPressed: page > 1
+                                    ? () => jump(page - 1)
+                                    : null,
+                                icon: const Icon(Icons.chevron_left),
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value: page.toDouble(),
+                                  min: 1,
+                                  max: math.max(2, c.pageCount).toDouble(),
+                                  onChanged: c.pageCount == 1
+                                      ? null
+                                      : (v) => jump(v.round()),
+                                ),
+                              ),
+                              Text('$page / ${c.pageCount}'),
+                              IconButton(
+                                onPressed: page < c.pageCount
+                                    ? () => jump(page + 1)
+                                    : null,
+                                icon: const Icon(Icons.chevron_right),
+                              ),
+                            ],
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              IconButton(
+                                tooltip: '缩小',
+                                onPressed: () => move(
+                                  c.centerPosition,
+                                  c.currentZoom / 1.25,
+                                ),
+                                icon: const Icon(Icons.remove),
+                              ),
+                              TextButton(
+                                onPressed: fit,
+                                child: Text(single ? '整页' : '适宽'),
+                              ),
+                              TextButton(
+                                onPressed: crop,
+                                child: const Text('本页裁边'),
+                              ),
+                              IconButton(
+                                tooltip: '放大',
+                                onPressed: () => move(
+                                  c.centerPosition,
+                                  c.currentZoom * 1.25,
+                                ),
+                                icon: const Icon(Icons.add),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          SafeArea(
+            child: ColoredBox(
+              color: const Color(0xff303332),
+              child: ClipRect(
+                clipper: single && ready ? _Sheet(c, page) : null,
+                child: viewer,
+              ),
+            ),
+          ),
+          onDismiss: () => setState(() => controls = false),
+        ),
+      ),
     );
   }
 }

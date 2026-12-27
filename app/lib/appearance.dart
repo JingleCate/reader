@@ -160,6 +160,7 @@ class Appearance {
     bool reading = true,
   }) async {
     await qiyeSheet<void>(
+      sheetTheme: reading ? paperTheme(theme >= 3) : null,
       barrierColor: reading ? qiyeBarrier : settingsBarrier,
       context: context,
       builder: (ctx) => StatefulBuilder(

@@ -1,3 +1,5 @@
+import 'reader_viewport.dart';
+export 'reader_viewport.dart';
 import 'epub_flow.dart';
 import 'folders.dart' show identifyBook;
 import 'journal.dart';
@@ -77,6 +79,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
       indent: prefs.indent,
       gap: prefs.gap > 0,
       normalize: clean || !txt,
+      title: sections[i].title,
+      images: flow?.images[i] ?? const [],
     ),
   );
   bool volumePage(int i) => volumeOnly(sections[i].title, cache[i] ?? '');
@@ -610,29 +614,29 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
     });
   }
 
-  TextSpan scrollText(int i, TextStyle style) {
-    final data = display(i).text;
-    final end = data.indexOf('\n');
-    if (end <= 0 ||
-        data.substring(0, end).replaceAll('\u2060', '').trim() !=
-            sections[i].title.trim())
-      return bodySpan(data, style, prefs.gap);
-    return TextSpan(
-      style: style,
-      children: [
-        TextSpan(
-          text: data.substring(0, end),
-          style: style.copyWith(
-            fontSize: style.fontSize! + 5,
-            fontWeight: FontWeight.w700,
-            height: 2.2,
-          ),
-        ),
-        bodySpan(data.substring(end), style, prefs.gap),
-      ],
-    );
-  }
-
+  Size pictureSize = Size.zero;
+  TextSpan illustrated(int i, String text, TextStyle style, [int start = 0]) =>
+      bodySpan(
+        text,
+        style,
+        prefs.gap,
+        headingEnd: display(i).headingEnd - start,
+        imageAt: (offset) {
+          final ref = display(i).pictures[start + offset];
+          if (ref == null) return null;
+          return SizedBox.fromSize(
+            size: pictureSize,
+            child: MediaQuery.withNoTextScaling(
+              child: _Illustration(
+                path,
+                ref,
+                originalView,
+                key: ValueKey((path, ref)),
+              ),
+            ),
+          );
+        },
+      );
   Widget continuous(TextStyle style, double height) {
     int first = origin, last = origin;
     while (cache.containsKey(first - 1)) {
@@ -666,7 +670,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                 ),
               )
             : Text.rich(
-                scrollText(i, style),
+                illustrated(i, display(i).text, style),
                 textAlign: prefs.alignment,
                 key: key,
               ),
@@ -889,6 +893,10 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
   Widget textView(BuildContext ctx, BoxConstraints box) {
     final style = prefs.style;
     Widget child;
+    pictureSize = Size(
+      (box.maxWidth - 2 * prefs.margin - 2).clamp(1, box.maxWidth).toDouble(),
+      (box.maxHeight - 2 * prefs.vertical).clamp(1, box.maxHeight) * .36,
+    );
     if (prefs.paged) {
       final width = box.maxWidth - 2 * prefs.margin;
       final scale = MediaQuery.textScalerOf(ctx);
@@ -922,6 +930,9 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                 scale,
                 align: prefs.alignment,
                 gap: prefs.gap,
+                headingEnd: display(i).headingEnd,
+                pictures: display(i).pictures,
+                imageSize: pictureSize,
               ),
       );
       final key = (revision, sizes);
@@ -969,7 +980,8 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                     textAlign: TextAlign.center,
                   )
                 : Text.rich(
-                    bodySpan(
+                    illustrated(
+                      i,
                       data
                           .substring(
                             offsets[p],
@@ -977,7 +989,7 @@ class _ReadingState extends State<Reading> with WidgetsBindingObserver {
                           )
                           .trimRight(),
                       style,
-                      prefs.gap,
+                      offsets[p],
                     ),
                     textAlign: prefs.alignment,
                     overflow: TextOverflow.clip,
@@ -1354,41 +1366,72 @@ class _BookSliderState extends State<BookSlider> {
   );
 }
 
-class ReaderViewport extends StatelessWidget {
-  final bool controls;
-  final Widget menu, body;
-  final VoidCallback? onDismiss;
-  const ReaderViewport(
-    this.controls,
-    this.menu,
-    this.body, {
-    this.onDismiss,
-    super.key,
-  });
+class _Illustration extends StatefulWidget {
+  const _Illustration(this.path, this.ref, this.original, {super.key});
+  final String path, ref;
+  final VoidCallback original;
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      body,
-      if (controls)
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onDismiss,
-          ),
-        ),
-      Positioned.fill(
-        child: IgnorePointer(
-          ignoring: !controls,
-          child: AnimatedOpacity(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 170),
-            opacity: controls ? 1 : 0,
-            child: menu,
-          ),
-        ),
+  State<_Illustration> createState() => _IllustrationState();
+}
+
+class _IllustrationState extends State<_Illustration> {
+  late final bytes = compute(readIllustration, (widget.path, widget.ref));
+  @override
+  Widget build(BuildContext context) {
+    Widget fallback() => Center(
+      child: TextButton(
+        onPressed: widget.original,
+        child: const Text('在原书中查看插图'),
       ),
-    ],
-  );
+    );
+    return FutureBuilder<Uint8List?>(
+      future: bytes,
+      builder: (context, s) {
+        if (s.connectionState != ConnectionState.done)
+          return const Center(child: CircularProgressIndicator());
+        final data = s.data;
+        if (data == null) return fallback();
+        return GestureDetector(
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                backgroundColor: Colors.black,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    InteractiveViewer(
+                      maxScale: 6,
+                      child: Image.memory(
+                        data,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => const Center(
+                          child: Text(
+                            '图片无法显示',
+                            style: TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Positioned(
+                      top: 0,
+                      left: 8,
+                      child: SafeArea(child: BackButton(color: Colors.white)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          child: Image.memory(
+            data,
+            semanticLabel: '插图，点击放大',
+            fit: BoxFit.contain,
+            cacheWidth: 1080,
+            errorBuilder: (_, _, _) => fallback(),
+          ),
+        );
+      },
+    );
+  }
 }

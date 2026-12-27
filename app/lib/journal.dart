@@ -108,79 +108,308 @@ String durationText(int ms) {
 }
 
 Future<void> statistics(BuildContext context, Library db) async {
-  final now = DateTime.now();
-  final days = <String, int>{};
-  final totals = <(Book, int)>[];
-  for (final b in db.books) {
-    int sum = 0;
-    db.times(b).forEach((k, v) {
-      days[k] = (days[k] ?? 0) + v;
-      sum += v;
-    });
-    if (sum > 0) totals.add((b, sum));
-  }
-  totals.sort((a, b) => b.$2.compareTo(a.$2));
-  final week = [
-    for (int i = 0; i < 7; i++)
-      dayKey(DateTime(now.year, now.month, now.day - i)),
-  ];
-  final max = week.fold<int>(1, (n, k) => (days[k] ?? 0) > n ? days[k]! : n);
   await Navigator.push(
     context,
-    MaterialPageRoute(
-      builder: (_) => Scaffold(
-        appBar: AppBar(title: const Text('阅读统计')),
-        body: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Text(
-              '今天  ${durationText(days[week.first] ?? 0)}',
-              style: Theme.of(context).textTheme.headlineSmall,
+    MaterialPageRoute<void>(builder: (_) => ReadingStats(db)),
+  );
+}
+
+class ReadingStats extends StatefulWidget {
+  const ReadingStats(this.db, {super.key});
+  final Library db;
+  @override
+  State<ReadingStats> createState() => _ReadingStatsState();
+}
+
+class _ReadingStatsState extends State<ReadingStats> {
+  final now = DateTime.now();
+  late final times = {for (final b in widget.db.books) b: widget.db.times(b)};
+  int range = 0;
+  String? selected;
+  String ago(int d) => dayKey(DateTime(now.year, now.month, now.day - d));
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final accent = colors.brightness == Brightness.dark
+        ? const Color(0xffa8c3ef)
+        : const Color(0xff385f94);
+    final days = <String, int>{};
+    final rank = <(Book, int)>[];
+    final period = [7, 30, 0][range];
+    final from = period == 0 ? '' : ago(period - 1);
+    for (final e in times.entries) {
+      int sum = 0;
+      for (final t in e.value.entries) {
+        if (t.value <= 0 || t.key.compareTo(ago(0)) > 0) continue;
+        days[t.key] = (days[t.key] ?? 0) + t.value;
+        if (t.key.compareTo(from) >= 0) sum += t.value;
+      }
+      if (sum > 0) rank.add((e.key, sum));
+    }
+    rank.sort((a, b) => b.$2.compareTo(a.$2));
+    final total = rank.fold<int>(0, (v, e) => v + e.$2);
+    final active = days.keys.where((d) => d.compareTo(from) >= 0).length;
+    int streak = 0;
+    while (days.containsKey(ago(streak))) {
+      streak++;
+    }
+    final count = period == 0 ? 91 : period;
+    final dates = [for (int i = count - 1; i >= 0; i--) ago(i)];
+    final peak = dates.fold<int>(
+      1,
+      (m, d) => (days[d] ?? 0) > m ? days[d]! : m,
+    );
+    final day = selected ?? dates.last;
+    const heading = TextStyle(fontWeight: FontWeight.w600, fontSize: 17);
+    Widget metric(String label, String value) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            child: Text(
+              value,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17),
             ),
-            const SizedBox(height: 8),
-            Text(
-              '累计阅读 ${days.length} 天 · ${durationText(days.values.fold<int>(0, (sum, v) => sum + v))}',
-            ),
-            const SizedBox(height: 24),
-            const Text('最近七天'),
-            const SizedBox(height: 12),
-            for (final k in week)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 7),
-                child: Row(
+          ),
+        ],
+      ),
+    );
+    Widget point(String d) {
+      final n = days[d] ?? 0;
+      final ratio = n / peak;
+      final chosen = d == day;
+      final color = n == 0
+          ? colors.onSurface.withValues(alpha: .07)
+          : accent.withValues(
+              alpha: period == 7 ? (chosen ? 1 : .68) : .25 + .75 * ratio,
+            );
+      return Semantics(
+        button: true,
+        selected: chosen,
+        label: d + ' ' + durationText(n),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => selected = d),
+          child: period == 7
+              ? Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    Text(k.substring(5)),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: LinearProgressIndicator(
-                        value: (days[k] ?? 0) / max,
-                        borderRadius: BorderRadius.circular(6),
-                        minHeight: 8,
+                    if (n > 0)
+                      FittedBox(
+                        child: Text(
+                          n < 60000 ? '<1' : (n ~/ 60000).toString(),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    Container(
+                      width: 22,
+                      height: 4 + 86 * ratio,
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: BorderRadius.circular(5),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Text(durationText(days[k] ?? 0)),
+                    const SizedBox(height: 8),
+                    Text(
+                      d.substring(8),
+                      style: TextStyle(
+                        color: chosen ? accent : colors.onSurface,
+                        fontWeight: chosen ? FontWeight.bold : null,
+                      ),
+                    ),
+                  ],
+                )
+              : Container(
+                  margin: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(4),
+                    border: chosen
+                        ? Border.all(color: colors.onSurface, width: 1.5)
+                        : null,
+                  ),
+                ),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: colors.surfaceContainerLow,
+      appBar: AppBar(
+        title: const Text('阅读统计'),
+        backgroundColor: colors.surfaceContainerLow,
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+          children: [
+            GlassTabs(
+              const ['近 7 天', '近 30 天', '累计'],
+              range,
+              (i) => setState(() {
+                range = i;
+                selected = null;
+              }),
+            ),
+            const SizedBox(height: 24),
+            Text(
+              ['近 7 天阅读', '近 30 天阅读', '累计阅读'][range],
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+            Text(
+              durationText(total),
+              style: const TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.w600,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                metric('阅读天数', '$active 天'),
+                metric(
+                  '日均阅读',
+                  durationText(
+                    total ~/
+                        (period == 0 ? (active == 0 ? 1 : active) : period),
+                  ),
+                ),
+                metric('连续至今', '$streak 天'),
+              ],
+            ),
+            const SizedBox(height: 22),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          ['每日时长', '阅读日历', '最近 13 周'][range],
+                          style: heading,
+                        ),
+                      ),
+                      Text(
+                        period == 7 ? '分钟' : '颜色越深，阅读越久',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  if (period == 7)
+                    SizedBox(
+                      height: 156,
+                      child: Row(
+                        children: [
+                          for (final d in dates) Expanded(child: point(d)),
+                        ],
+                      ),
+                    )
+                  else
+                    for (int r = 0; r < (period == 0 ? 7 : 3); r++)
+                      Row(
+                        children: [
+                          for (int j = 0; j < (period == 0 ? 13 : 10); j++)
+                            Expanded(
+                              child: AspectRatio(
+                                aspectRatio: 1,
+                                child: point(
+                                  dates[period == 0 ? j * 7 + r : r * 10 + j],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                  const SizedBox(height: 16),
+                  Text(
+                    (day == ago(0)
+                            ? '今天'
+                            : day.substring(5).replaceAll('-', ' 月 ') + ' 日') +
+                        '   ' +
+                        durationText(days[day] ?? 0),
+                    style: TextStyle(
+                      color: accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            Text('书籍时长 · ${rank.length} 本', style: heading),
+            if (rank.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Text('这段时间还没有阅读记录'),
+              ),
+            for (final (b, n) in rank)
+              Padding(
+                padding: const EdgeInsets.only(top: 18),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            b.title,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 16,
+                            ),
+                          ),
+                        ),
+                        Text(durationText(n)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: n / total,
+                      minHeight: 6,
+                      color: accent,
+                      backgroundColor: colors.onSurface.withValues(alpha: .07),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text(
+                          '累计书签笔记 ${widget.db.notes(b).length}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${(n * 100 / total).round()}%',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
             const SizedBox(height: 24),
-            const Text('按书籍统计'),
-            for (final (b, n) in totals)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(b.title),
-                subtitle: Text('${db.notes(b).length} 条书签笔记'),
-                trailing: Text(durationText(n)),
-              ),
-            const Text(
-              '仅记录阅读页在前台的时间，包含阅读菜单和朗读。',
-              style: TextStyle(fontSize: 12),
+            Text(
+              '统计阅读页在前台的时间，含菜单和朗读。累计日均按实际阅读天数计算。',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 Future<void> bookTools(

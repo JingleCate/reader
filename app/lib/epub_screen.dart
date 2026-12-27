@@ -1,3 +1,4 @@
+import 'chapter_drawer.dart';
 import 'glass.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -214,28 +215,26 @@ class _EpubState extends State<EpubScreen> {
 
   Future<void> toc() async {
     final list = index!.toc;
-    final item = await qiyeSheet<Entry>(
+    if (list.isEmpty) return;
+    final current = list.lastIndexWhere(
+      (e) => e.href.split('#').first == resource,
+    );
+    final item = await showGeneralDialog<int>(
       context: context,
-      platformView: true,
-      title: '目录',
-      builder: (ctx) => ListView.builder(
-        itemCount: list.length,
-        itemBuilder: (_, i) {
-          final e = list[i];
-          return ListTile(
-            contentPadding: EdgeInsets.only(
-              left: 20 + 16.0 * e.depth.clamp(0, 6),
-            ),
-            selected: e.href.split('#').first == resource,
-            title: Text(e.label),
-            onTap: () => Navigator.pop(ctx, e),
-          );
-        },
+      barrierDismissible: true,
+      barrierLabel: '关闭目录',
+      barrierColor: qiyeBarrier,
+      pageBuilder: (_, _, _) => Theme(
+        data: paperTheme(prefs.theme >= 3),
+        child: ChapterDrawer(widget.book.title, [
+          for (final (i, e) in list.indexed)
+            (title: e.label, resource: e.group, start: i, end: i + 1),
+        ], current < 0 ? 0 : current),
       ),
     );
     if (mounted && item != null) {
       history.clear();
-      open(item.href);
+      open(list[item].href);
     }
   }
 

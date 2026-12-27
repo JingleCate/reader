@@ -80,6 +80,7 @@ extension Documents on Library {
         if (prior == null) {
           book.group = folder;
           book.originalName = book.title;
+          book.fileName = name;
         }
         final hidden = book.hidden;
         _db.execute('BEGIN IMMEDIATE');

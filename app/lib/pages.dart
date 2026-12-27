@@ -1,12 +1,51 @@
 import 'package:flutter/material.dart';
 
 // Keep the exact UTF-16 offsets used for anchors and page breaks.
-TextSpan bodySpan(String text, TextStyle style, double gap) {
-  final spans = <TextSpan>[];
+TextSpan bodySpan(
+  String text,
+  TextStyle style,
+  double gap, {
+  Widget? Function(int)? imageAt,
+  int headingEnd = 0,
+}) {
+  if (headingEnd > 0) {
+    final end = headingEnd.clamp(0, text.length);
+    return TextSpan(
+      style: style,
+      children: [
+        TextSpan(
+          text: text.substring(0, end),
+          style: style.copyWith(
+            fontSize: (style.fontSize ?? 19) + 5,
+            fontWeight: FontWeight.w700,
+            height: 2.2,
+          ),
+        ),
+        bodySpan(
+          text.substring(end),
+          style,
+          gap,
+          imageAt: (n) => imageAt?.call(n + end),
+        ),
+      ],
+    );
+  }
+  final spans = <InlineSpan>[];
   int start = 0;
   // Non-space glyphs retain their advance under Android paragraph justification.
   // Match the three UTF-16 units in DisplayText so pagination and anchors agree.
-  for (final m in RegExp('\u2060　　|\u200b\n').allMatches(text)) {
+  for (final m in RegExp('\u2060　　|\u200b\n|\ufffc').allMatches(text)) {
+    if (m[0] == '\ufffc') {
+      final image = imageAt?.call(m.start);
+      if (image == null) continue;
+      if (m.start > start)
+        spans.add(TextSpan(text: text.substring(start, m.start)));
+      spans.add(
+        WidgetSpan(alignment: PlaceholderAlignment.middle, child: image),
+      );
+      start = m.end;
+      continue;
+    }
     final indent = m[0] == '\u2060　　';
     if (!indent && (gap <= 0 || m.start == 0 || text[m.start - 1] != '\n'))
       continue;
@@ -38,13 +77,32 @@ List<int> paginate(
   TextScaler scale, {
   TextAlign align = TextAlign.start,
   double gap = 0,
+  Map<int, String> pictures = const {},
+  Size? imageSize,
+  int headingEnd = 0,
 }) {
   final painter = TextPainter(
-    text: bodySpan(text, style, gap),
+    text: bodySpan(
+      text,
+      style,
+      gap,
+      headingEnd: headingEnd,
+      imageAt: (offset) =>
+          pictures.containsKey(offset) ? const SizedBox() : null,
+    ),
     textDirection: TextDirection.ltr,
     textAlign: align,
     textScaler: scale,
-  )..layout(maxWidth: width);
+  );
+  if (pictures.isNotEmpty)
+    painter.setPlaceholderDimensions([
+      for (final _ in pictures.keys)
+        PlaceholderDimensions(
+          size: imageSize!,
+          alignment: PlaceholderAlignment.middle,
+        ),
+    ]);
+  painter.layout(maxWidth: width);
   final starts = [0];
   double top = 0;
   for (final line in painter.computeLineMetrics()) {

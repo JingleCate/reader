@@ -1,3 +1,4 @@
+import '../lib/typeset.dart';
 import '../lib/epub_flow.dart';
 import '../lib/novel.dart' show readText;
 import 'dart:io';
@@ -12,6 +13,84 @@ import '../lib/pages.dart';
 import '../lib/pdf_screen.dart';
 
 void main() {
+  test('EPUB 2 和 3 从嵌套目录读取分卷，无卷扉页也能识别', () async {
+    final dir = await Directory.systemTemp.createTemp('nested');
+    addTearDown(() => dir.delete(recursive: true));
+    for (final nav in [true, false]) {
+      final zip = Archive();
+      void add(String n, String t) {
+        final b = utf8.encode(t);
+        zip.addFile(ArchiveFile(n, b.length, b));
+      }
+
+      add(
+        'META-INF/container.xml',
+        '<container><rootfile full-path="book.opf"/></container>',
+      );
+      add(
+        'book.opf',
+        '<package><manifest><item id="toc" href="menu" ' +
+            (nav
+                ? 'properties="nav"'
+                : 'media-type="application/x-dtbncx+xml"') +
+            '/><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+      );
+      add(
+        'menu',
+        nav
+            ? '<nav><ol><li><span>江上</span><ol><li><a href="a.xhtml">渡口</a></li></ol></li><li><a href="b.xhtml">山中</a><ol><li><a href="b.xhtml">林间</a></li></ol></li></ol></nav>'
+            : '<ncx><navMap><navPoint><navLabel>江上</navLabel><content src="a.xhtml"/><navPoint><navLabel>渡口</navLabel><content src="a.xhtml"/></navPoint></navPoint><navPoint><navLabel>山中</navLabel><content src="b.xhtml"/><navPoint><navLabel>林间</navLabel><content src="b.xhtml"/></navPoint></navPoint></navMap></ncx>',
+      );
+      add('a.xhtml', '<h1>渡口</h1><p>起风了。</p>');
+      add('b.xhtml', '<h1>林间</h1><p>落雪了。</p>');
+      final file = await File(
+        '${dir.path}/$nav.epub',
+      ).writeAsBytes(ZipEncoder().encode(zip));
+      final flow = await epubFlow(file.path);
+      expect(flow.sections.map((s) => s.resource), ['江上', '山中']);
+      expect(flow.sections.map((s) => s.title), ['渡口', '林间']);
+    }
+  });
+
+  test('分行标题与插图保持章节偏移和分页', () {
+    const original = '第117章\n解救人质\n正文内容。\n[插图 · 更多中查看原书]\n下一段。';
+    final view = DisplayText(
+      original,
+      title: '第117章 解救人质',
+      images: ['test.png'],
+      clean: false,
+      indent: true,
+      gap: true,
+    );
+    expect(view.text.substring(0, view.headingEnd), '第117章 解救人质');
+    expect(
+      view.byte(view.text.indexOf('下一段')),
+      utf8.encode(original.split('下一段').first).length,
+    );
+    expect(view.text[view.pictures.keys.single], '\ufffc');
+  });
+  testWidgets('插图参与分页测量', (t) async {
+    final view = DisplayText(
+      '第一章 渡口\n[插图 · 更多中查看原书]\n下一段。',
+      title: '第一章 渡口',
+      images: ['test.png'],
+      clean: false,
+      indent: true,
+      gap: false,
+    );
+    final pages = paginate(
+      view.text,
+      const TextStyle(fontSize: 18),
+      300,
+      135,
+      TextScaler.noScaling,
+      headingEnd: view.headingEnd,
+      pictures: view.pictures,
+      imageSize: const Size(298, 110),
+    );
+    expect(pages, contains(view.pictures.keys.single));
+  });
+
   test('EPUB 封面声明指向 XHTML 时解析内嵌 SVG 图片', () async {
     final dir = await Directory.systemTemp.createTemp('epub_cover');
     addTearDown(() => dir.delete(recursive: true));
@@ -101,6 +180,11 @@ void main() {
     expect(book.cover, 'B/cover.png');
     final flow = await epubFlow(file.path);
     expect(flow.sections.first.title, '第一卷 江南');
+    expect(flow.images[1], ['B/cover.png']);
+    expect(
+      await readIllustration((file.path, flow.images[1].single)),
+      utf8.encode('image'),
+    );
     expect(flow.sections.last.title, '注');
     expect(
       await readText(file.path + '.utf8', flow.sections[1]),

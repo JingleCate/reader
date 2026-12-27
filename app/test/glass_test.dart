@@ -171,6 +171,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: ChapterDrawer('测试', data, 55)));
     await tester.pumpAndSettle();
     expect(find.text('章55'), findsOneWidget);
+    await tester.tap(find.text('收起本卷'));
+    await tester.pumpAndSettle();
+    expect(find.text('章55'), findsNothing);
+    expect(find.text('展开本卷'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '章11');
     await tester.pumpAndSettle();
     expect(find.text('上卷'), findsOneWidget);
@@ -295,8 +299,8 @@ void main() {
     await press(find.text('浅色'));
     expect(db.pref('themeName', ''), '浅色');
     expect(find.byType(BottomSheet), findsNothing);
-    await press(find.text('继续阅读'));
-    expect(db.pref('start', ''), '上次阅读');
+    expect(find.text('启动页面'), findsNothing);
+    expect(find.text('外观和布局'), findsOneWidget);
     await press(find.text('列表'));
     expect(db.pref('layout', ''), 'list');
     await press(find.text('三列网格'));
@@ -327,8 +331,8 @@ void main() {
     await press(find.text('书架'));
     await press(find.byTooltip('导入'));
     expect(find.text('可多选 TXT、EPUB、PDF'), findsOneWidget);
-    expect(find.text('添加书籍 · 复制到应用内'), findsOneWidget);
-    expect(find.text('复制到应用内'), findsOneWidget);
+    expect(find.text('添加书籍'), findsOneWidget);
+    expect(find.text('导入方式'), findsNothing);
     expect(
       find.ancestor(of: find.text('扫描文件夹'), matching: find.byType(Frost)),
       findsOneWidget,

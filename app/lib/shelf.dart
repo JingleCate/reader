@@ -684,6 +684,13 @@ class _ShelfState extends State<Bookshelf> {
                                       value: b.progress.clamp(0, 100) / 100,
                                       borderRadius: BorderRadius.circular(5),
                                     ),
+                                    const SizedBox(height: 12),
+                                    SelectableText(
+                                      "原始文件名  " + b.sourceName,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
                                   ],
                                 ),
                               ),
@@ -942,7 +949,7 @@ class _ShelfState extends State<Bookshelf> {
       ? '刚开始'
       : '${b.progress}%';
   late Folders folders = Folders(db);
-  late int tab = db.pref('start', '阅读') == '书架' ? 1 : 0;
+  int tab = 0;
   String root = '';
   bool searching = false;
   Color get accent => Theme.of(context).brightness == Brightness.dark
@@ -953,11 +960,6 @@ class _ShelfState extends State<Bookshelf> {
     super.initState();
     glassMode.value = db.pref('glass', '自动');
     repairCovers();
-    if (db.pref('start', '阅读') == '上次阅读')
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final b = db.books.where((b) => !b.hidden && b.updated > 0).firstOrNull;
-        if (mounted && b != null && db.available(b)) read(b);
-      });
   }
 
   String progress(Book b) {
@@ -997,7 +999,6 @@ class _ShelfState extends State<Bookshelf> {
                         : f.FLucideIcons.folder,
                   )
                 : switch (v) {
-                    '导入方式' => const Icon(f.FLucideIcons.settings2),
                     '导入书籍' => const Icon(f.FLucideIcons.files),
                     '扫描文件夹' => const Icon(f.FLucideIcons.folderSearch),
                     '最近阅读' => const Icon(f.FLucideIcons.history),
@@ -1010,8 +1011,6 @@ class _ShelfState extends State<Bookshelf> {
                 ? const Text('阅读时加载，请保留原文件')
                 : v == '复制到应用内'
                 ? const Text('保存独立副本，原文件移动后仍可阅读')
-                : v == '导入方式'
-                ? Text(db.importMode)
                 : v == '导入书籍'
                 ? const Text('可多选 TXT、EPUB、PDF')
                 : v == '扫描文件夹'
@@ -1200,7 +1199,7 @@ class _ShelfState extends State<Bookshelf> {
                   builder: (ctx) {
                     final p = paths[i];
                     final c = folderColors[folders.colorOf(p)];
-                    return Material(
+                    final tile = Material(
                       color: c.withValues(alpha: dark ? .28 : .11),
                       borderRadius: BorderRadius.circular(13),
                       clipBehavior: Clip.antiAlias,
@@ -1208,7 +1207,7 @@ class _ShelfState extends State<Bookshelf> {
                         onTap: () => setState(() {
                           root = p;
                         }),
-                        onLongPress: () => folderEditor(p),
+
                         child: Container(
                           width: (box.maxWidth - 12) / 2,
                           constraints: const BoxConstraints(minHeight: 56),
@@ -1244,6 +1243,14 @@ class _ShelfState extends State<Bookshelf> {
                           ),
                         ),
                       ),
+                    );
+                    return _FolderDrag(
+                      key: ValueKey(p),
+                      path: p,
+                      edit: () => folderEditor(p),
+                      insert: (source) =>
+                          setState(() => folders.reorder(source, p)),
+                      child: tile,
                     );
                   },
                 ),
@@ -1536,7 +1543,7 @@ class _ShelfState extends State<Bookshelf> {
                   for (final (i, child) in children.indexed) ...[
                     if (i > 0)
                       Divider(
-                        indent: label is Text && label.data == '外观与启动'
+                        indent: label is Text && label.data == '外观和布局'
                             ? 16
                             : 54,
                         height: 1,
@@ -1638,7 +1645,6 @@ class _ShelfState extends State<Bookshelf> {
       List<String> values,
       String current,
     ) {
-      final layout = key == 'view';
       final ink = colors.onSurface;
       Widget miniature(bool grid, Color color) {
         Widget block(double width, double height, double alpha) => Container(
@@ -1692,7 +1698,7 @@ class _ShelfState extends State<Bookshelf> {
         final value = values[i], active = value == current;
         final color = active ? ink : colors.onSurfaceVariant;
         final text = Text(
-          layout ? (i == 0 ? '三列网格' : '列表') : ['阅读页', '书架页', '继续阅读'][i],
+          value,
           style: TextStyle(
             fontSize: 14,
             fontWeight: active ? FontWeight.w600 : FontWeight.w400,
@@ -1700,17 +1706,7 @@ class _ShelfState extends State<Bookshelf> {
           ),
           textAlign: TextAlign.center,
         );
-        final glyph = layout
-            ? miniature(i == 0, color)
-            : Icon(
-                [
-                  f.FLucideIcons.bookOpen,
-                  f.FLucideIcons.libraryBig,
-                  f.FLucideIcons.history,
-                ][i],
-                color: color,
-                size: 21,
-              );
+        final glyph = miniature(i == 0, color);
         return Semantics(
           button: true,
           selected: active,
@@ -1732,8 +1728,7 @@ class _ShelfState extends State<Bookshelf> {
               ),
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
               child:
-                  layout &&
-                      MediaQuery.textScalerOf(context).scale(14) < 17 &&
+                  MediaQuery.textScalerOf(context).scale(14) < 17 &&
                       MediaQuery.sizeOf(context).width >= 348
                   ? Row(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -1908,14 +1903,9 @@ class _ShelfState extends State<Bookshelf> {
       padding: EdgeInsets.fromLTRB(18, 16, 18, navSpace),
       children: [
         section(
-          label: const Text('外观与启动'),
+          label: const Text('外观和布局'),
           children: [
             themePicker(),
-            preferences('启动页面', 'start', [
-              '阅读',
-              '书架',
-              '上次阅读',
-            ], db.pref('start', '阅读')),
             preferences('书架布局', 'view', ['三列网格', '列表'], grid ? '三列网格' : '列表'),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -2218,9 +2208,9 @@ class _ShelfState extends State<Bookshelf> {
                                   icon: const Icon(f.FLucideIcons.search),
                                 ),
                                 IconButton(
-                                  tooltip: '排序',
+                                  tooltip: '书籍排序',
                                   onPressed: () async {
-                                    final v = await choose('排序', [
+                                    final v = await choose('书籍排序', [
                                       '最近阅读',
                                       '书名',
                                       '格式',
@@ -2242,20 +2232,11 @@ class _ShelfState extends State<Bookshelf> {
                                   onPressed: busy
                                       ? null
                                       : () async {
-                                          final v = await choose(
-                                            '添加书籍 · ' + db.importMode,
-                                            ['导入书籍', '扫描文件夹', '导入方式'],
-                                          );
-                                          if (v == '导入方式' && mounted) {
-                                            final mode = await choose('导入方式', [
-                                              '引用原文件',
-                                              '复制到应用内',
-                                            ], current: db.importMode);
-                                            if (mode != null && mounted) {
-                                              db.prefer('storage', mode);
-                                              refresh();
-                                            }
-                                          } else if (v != null && mounted)
+                                          final v = await choose('添加书籍', [
+                                            '导入书籍',
+                                            '扫描文件夹',
+                                          ]);
+                                          if (v != null && mounted)
                                             await pick(v == '扫描文件夹');
                                         },
                                 ),
@@ -2483,4 +2464,69 @@ class _ShelfState extends State<Bookshelf> {
       ),
     );
   }
+}
+
+class _FolderDrag extends StatefulWidget {
+  const _FolderDrag({
+    super.key,
+    required this.path,
+    required this.edit,
+    required this.insert,
+    required this.child,
+  });
+  final String path;
+  final VoidCallback edit;
+  final ValueChanged<String> insert;
+  final Widget child;
+  @override
+  State<_FolderDrag> createState() => _FolderDragState();
+}
+
+class _FolderDragState extends State<_FolderDrag> {
+  Offset movement = Offset.zero;
+  bool moved = false;
+
+  @override
+  Widget build(BuildContext context) => DragTarget<String>(
+    onWillAcceptWithDetails: (d) => parentOf(d.data) == parentOf(widget.path),
+    onAcceptWithDetails: (d) {
+      if (d.data != widget.path) {
+        widget.insert(d.data);
+      } else if (!moved) {
+        widget.edit();
+      }
+    },
+    builder: (ctx, candidates, _) => LongPressDraggable<String>(
+      data: widget.path,
+      maxSimultaneousDrags: 1,
+      onDragStarted: () {
+        movement = Offset.zero;
+        moved = false;
+      },
+      onDragUpdate: (d) {
+        movement += d.delta;
+        if (movement.distance > 12) moved = true;
+      },
+      feedback: Material(
+        color: Theme.of(context).colorScheme.surface,
+        elevation: 5,
+        borderRadius: BorderRadius.circular(13),
+        child: widget.child,
+      ),
+      childWhenDragging: Opacity(opacity: .25, child: widget.child),
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(13),
+          border: candidates.any((p) => p != widget.path)
+              ? Border.all(
+                  color: Theme.of(ctx).colorScheme.onSurface,
+                  width: 1.5,
+                )
+              : null,
+        ),
+        child: widget.child,
+      ),
+    ),
+  );
 }
