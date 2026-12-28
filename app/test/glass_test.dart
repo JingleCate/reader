@@ -1,3 +1,4 @@
+import '../lib/main.dart' show readerDelegates;
 import '../lib/appearance.dart';
 import '../lib/pages.dart';
 import '../lib/typeset.dart';
@@ -13,6 +14,69 @@ import '../lib/chapter_drawer.dart';
 import '../lib/reading.dart';
 
 void main() {
+  testWidgets('中文环境反复打开阅读菜单、底部面板和确认框', (t) async {
+    for (final locale in [
+      const Locale('zh', 'CN'),
+      const Locale('zh', 'TW'),
+      const Locale('en'),
+    ]) {
+      await t.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: readerDelegates,
+          supportedLocales: f.FLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ReaderBar(
+                onBack: () {},
+                actions: [
+                  TextButton(
+                    onPressed: () => qiyeSheet<void>(
+                      context: ctx,
+                      title: '阅读工具',
+                      builder: (panel) => TextButton(
+                        onPressed: () => showDialog<void>(
+                          context: panel,
+                          builder: (dialog) => QiyeDialog(
+                            title: const Text('提示'),
+                            content: const Text('确认操作'),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dialog),
+                                child: const Text('取消'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        child: const Text('打开提示'),
+                      ),
+                    ),
+                    child: const Text('更多'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(t.getSize(find.byType(BackButton)).height, lessThan(80));
+      for (int i = 0; i < 3; i++) {
+        for (final target in [
+          find.text('更多'),
+          find.text('打开提示'),
+          find.text('取消'),
+          find.byTooltip('关闭'),
+        ]) {
+          await t.tap(target);
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull);
+          expect(find.byType(ErrorWidget), findsNothing);
+        }
+        expect(find.byType(BottomSheet), findsNothing);
+      }
+    }
+  });
   testWidgets('菜单开启时左右点击只关闭菜单，按钮仍可操作', (t) async {
     int dismiss = 0, turns = 0, actions = 0;
     await t.pumpWidget(
@@ -268,7 +332,8 @@ void main() {
     });
     await t.pumpWidget(
       MaterialApp(
-        localizationsDelegates: f.FLocalizations.localizationsDelegates,
+        locale: const Locale('zh', 'CN'),
+        localizationsDelegates: readerDelegates,
         supportedLocales: f.FLocalizations.supportedLocales,
         builder: (ctx, child) =>
             f.FTheme(data: f.FTheme.neutral.light.touch, child: child!),
@@ -338,6 +403,16 @@ void main() {
     await press(find.text('书架'));
     final shelfView = t.getRect(find.byType(CustomScrollView).first);
     expect(shelfView.top, lessThan(t.getRect(find.byTooltip('导入')).top));
+    await press(find.byTooltip('搜索'));
+    await t.enterText(find.byType(TextField), '夜航');
+    await t.pumpAndSettle();
+    expect(find.byType(Cover), findsOneWidget);
+    await press(find.byIcon(f.FLucideIcons.arrowLeft));
+    for (var n = 0; n < 3; n++) {
+      await press(find.byTooltip('书籍排序'));
+      expect(find.text('最近阅读'), findsOneWidget);
+      await press(find.byTooltip('关闭'));
+    }
     await press(find.byTooltip('导入'));
     expect(find.text('可多选 TXT、EPUB、PDF'), findsOneWidget);
     expect(find.text('添加书籍'), findsOneWidget);
@@ -409,7 +484,8 @@ void main() {
     });
     await t.pumpWidget(
       MaterialApp(
-        localizationsDelegates: f.FLocalizations.localizationsDelegates,
+        locale: const Locale('zh', 'CN'),
+        localizationsDelegates: readerDelegates,
         supportedLocales: f.FLocalizations.supportedLocales,
         builder: (ctx, child) =>
             f.FTheme(data: f.FTheme.neutral.light.touch, child: child!),

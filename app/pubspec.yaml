@@ -1,11 +1,13 @@
 name: reader_sync
 description: Offline reading and cross-device reading positions.
 publish_to: none
-version: 0.8.5+16
+version: 0.8.6+17
 environment:
   sdk: '>=3.8.0 <4.0.0'
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   file_selector: 1.1.0
   path_provider: 2.1.7

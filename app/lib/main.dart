@@ -1,3 +1,4 @@
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' as f;
 
@@ -9,6 +10,13 @@ import 'package:path_provider/path_provider.dart';
 
 import 'library.dart';
 import 'shelf.dart';
+
+// Forui 0.28 registers material_ui and cupertino_ui. Flutter SDK widgets
+// still look up their own distinct Material and Cupertino resource types.
+const readerDelegates = <LocalizationsDelegate<dynamic>>[
+  ...f.FLocalizations.localizationsDelegates,
+  ...GlobalMaterialLocalizations.delegates,
+];
 
 final themeMode = ValueNotifier(ThemeMode.system);
 Future<void> main() async {
@@ -97,7 +105,7 @@ class ReaderApp extends StatelessWidget {
       valueListenable: themeMode,
       builder: (context, mode, _) => MaterialApp(
         themeMode: mode,
-        localizationsDelegates: f.FLocalizations.localizationsDelegates,
+        localizationsDelegates: readerDelegates,
         supportedLocales: f.FLocalizations.supportedLocales,
         builder: (context, child) => f.FTheme(
           data: Theme.of(context).brightness == Brightness.dark
